@@ -328,8 +328,8 @@ func (s *Server) handleSaveOIDCConfig(w http.ResponseWriter, r *http.Request) {
 		r.FormValue("display_name"), r.FormValue("issuer_url"),
 		r.FormValue("client_id"), r.FormValue("client_secret"),
 	); err != nil {
-		redirectWithFlash(w, r, "/settings", "", err.Error())
+		redirectWithFlash(w, r, "/settings?tab=security", "", err.Error())
 		return
 	}
-	redirectWithFlash(w, r, "/settings", "OIDC Single Sign-On settings saved!", "")
+	redirectWithFlash(w, r, "/settings?tab=security", "OIDC Single Sign-On settings saved!", "")
 }

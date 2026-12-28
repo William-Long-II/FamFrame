@@ -145,6 +145,15 @@ func (s *Server) handlePhotoFile(w http.ResponseWriter, r *http.Request) {
 
 // --- Settings ---
 
+func normalizeSettingsTab(t string) string {
+	switch strings.ToLower(strings.TrimSpace(t)) {
+	case "family", "calendars", "display", "kiosk", "security":
+		return strings.ToLower(strings.TrimSpace(t))
+	default:
+		return ""
+	}
+}
+
 func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, pairing *auth.PairingCode) {
 	p := auth.FromContext(r.Context())
 	shell, _ := s.shellProps(r, "Settings", "settings")
@@ -158,6 +167,15 @@ func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, pairing 
 			if active, err := s.Auth.GetActivePairingCode(r.Context(), p.HouseholdID, qCode); err == nil && active != nil {
 				pairing = active
 			}
+		}
+	}
+
+	activeTab := normalizeSettingsTab(r.URL.Query().Get("tab"))
+	if activeTab == "" {
+		if pairing != nil || strings.TrimSpace(r.URL.Query().Get("pair_code")) != "" {
+			activeTab = "kiosk"
+		} else {
+			activeTab = "family"
 		}
 	}
 
@@ -178,6 +196,7 @@ func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, pairing 
 
 	s.render(w, r, templates.SettingsPage(templates.SettingsData{
 		Shell:             shell,
+		ActiveTab:         activeTab,
 		Members:           mems,
 		Connections:       conns,
 		KioskDevices:      kiosks,
@@ -201,7 +220,7 @@ func (s *Server) handleUpdateHousehold(w http.ResponseWriter, r *http.Request) {
 	p := auth.FromContext(r.Context())
 	cur, err := s.Auth.GetHousehold(r.Context(), p.HouseholdID)
 	if err != nil {
-		redirectWithFlash(w, r, "/settings", "", err.Error())
+		redirectWithFlash(w, r, "/settings?tab=display", "", err.Error())
 		return
 	}
 
@@ -260,20 +279,20 @@ func (s *Server) handleUpdateHousehold(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := s.Auth.UpdateHouseholdSettings(r.Context(), *cur); err != nil {
-		redirectWithFlash(w, r, "/settings", "", err.Error())
+		redirectWithFlash(w, r, "/settings?tab=display", "", err.Error())
 		return
 	}
 	s.Broker.Publish(p.HouseholdID, "settings", "refresh")
-	redirectWithFlash(w, r, "/settings", "Household & display settings saved!", "")
+	redirectWithFlash(w, r, "/settings?tab=display", "Household & display settings saved!", "")
 }
 
 func (s *Server) handleUpdatePIN(w http.ResponseWriter, r *http.Request) {
 	p := auth.FromContext(r.Context())
 	if err := s.Auth.UpdateParentPIN(r.Context(), p.HouseholdID, r.FormValue("pin")); err != nil {
-		redirectWithFlash(w, r, "/settings", "", err.Error())
+		redirectWithFlash(w, r, "/settings?tab=kiosk", "", err.Error())
 		return
 	}
-	redirectWithFlash(w, r, "/settings", "Parent PIN updated.", "")
+	redirectWithFlash(w, r, "/settings?tab=kiosk", "Parent PIN updated.", "")
 }
 
 func (s *Server) handleMemberCreate(w http.ResponseWriter, r *http.Request) {
@@ -283,12 +302,12 @@ func (s *Server) handleMemberCreate(w http.ResponseWriter, r *http.Request) {
 		r.FormValue("name"), r.FormValue("color"),
 		r.FormValue("avatar_emoji"), r.FormValue("role"),
 	); err != nil {
-		redirectWithFlash(w, r, "/settings", "", err.Error())
+		redirectWithFlash(w, r, "/settings?tab=family", "", err.Error())
 		return
 	}
 	s.Broker.Publish(p.HouseholdID, "chores", "refresh")
 	s.Broker.Publish(p.HouseholdID, "calendar", "refresh")
-	redirectWithFlash(w, r, "/settings", "Family member added!", "")
+	redirectWithFlash(w, r, "/settings?tab=family", "Family member added!", "")
 }
 
 func (s *Server) handleMemberUpdate(w http.ResponseWriter, r *http.Request) {
@@ -298,28 +317,28 @@ func (s *Server) handleMemberUpdate(w http.ResponseWriter, r *http.Request) {
 		r.FormValue("name"), r.FormValue("color"),
 		r.FormValue("avatar_emoji"), r.FormValue("role"),
 	); err != nil {
-		redirectWithFlash(w, r, "/settings", "", err.Error())
+		redirectWithFlash(w, r, "/settings?tab=family", "", err.Error())
 		return
 	}
 	s.Broker.Publish(p.HouseholdID, "chores", "refresh")
 	s.Broker.Publish(p.HouseholdID, "calendar", "refresh")
-	redirectWithFlash(w, r, "/settings", "Family member updated!", "")
+	redirectWithFlash(w, r, "/settings?tab=family", "Family member updated!", "")
 }
 
 func (s *Server) handleMemberDelete(w http.ResponseWriter, r *http.Request) {
 	p := auth.FromContext(r.Context())
 	_ = s.Members.Delete(r.Context(), p.HouseholdID, r.PathValue("id"))
-	redirectWithFlash(w, r, "/settings", "Family member removed.", "")
+	redirectWithFlash(w, r, "/settings?tab=family", "Family member removed.", "")
 }
 
 func (s *Server) handleCreatePairCode(w http.ResponseWriter, r *http.Request) {
 	p := auth.FromContext(r.Context())
 	code, err := s.Auth.CreatePairingCode(r.Context(), p.HouseholdID, r.FormValue("device_name"))
 	if err != nil {
-		redirectWithFlash(w, r, "/settings", "", err.Error())
+		redirectWithFlash(w, r, "/settings?tab=kiosk", "", err.Error())
 		return
 	}
-	http.Redirect(w, r, "/settings?pair_code="+url.QueryEscape(code.Code)+"#kiosk", http.StatusSeeOther)
+	http.Redirect(w, r, "/settings?tab=kiosk&pair_code="+url.QueryEscape(code.Code), http.StatusSeeOther)
 }
 
 func (s *Server) handleKioskQR(w http.ResponseWriter, r *http.Request) {
@@ -344,7 +363,7 @@ func (s *Server) handleKioskQR(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleRevokeKiosk(w http.ResponseWriter, r *http.Request) {
 	p := auth.FromContext(r.Context())
 	_ = s.Auth.RevokeKioskDevice(r.Context(), p.HouseholdID, r.PathValue("id"))
-	redirectWithFlash(w, r, "/settings", "Wall display revoked.", "")
+	redirectWithFlash(w, r, "/settings?tab=kiosk", "Wall display revoked.", "")
 }
 
 func (s *Server) handleUserCreate(w http.ResponseWriter, r *http.Request) {
@@ -354,28 +373,28 @@ func (s *Server) handleUserCreate(w http.ResponseWriter, r *http.Request) {
 		r.FormValue("name"), r.FormValue("email"),
 		r.FormValue("password"), r.FormValue("role"),
 	); err != nil {
-		redirectWithFlash(w, r, "/settings", "", err.Error())
+		redirectWithFlash(w, r, "/settings?tab=family", "", err.Error())
 		return
 	}
-	redirectWithFlash(w, r, "/settings", "Login account created!", "")
+	redirectWithFlash(w, r, "/settings?tab=family", "Login account created!", "")
 }
 
 func (s *Server) handleUserDelete(w http.ResponseWriter, r *http.Request) {
 	p := auth.FromContext(r.Context())
 	if err := s.Auth.DeleteUser(r.Context(), p.HouseholdID, r.PathValue("id"), p.UserID); err != nil {
-		redirectWithFlash(w, r, "/settings", "", err.Error())
+		redirectWithFlash(w, r, "/settings?tab=family", "", err.Error())
 		return
 	}
-	redirectWithFlash(w, r, "/settings", "Login account removed.", "")
+	redirectWithFlash(w, r, "/settings?tab=family", "Login account removed.", "")
 }
 
 func (s *Server) handleUserResetPassword(w http.ResponseWriter, r *http.Request) {
 	p := auth.FromContext(r.Context())
 	if err := s.Auth.ResetUserPassword(r.Context(), p.HouseholdID, r.PathValue("id"), r.FormValue("password")); err != nil {
-		redirectWithFlash(w, r, "/settings", "", err.Error())
+		redirectWithFlash(w, r, "/settings?tab=family", "", err.Error())
 		return
 	}
-	redirectWithFlash(w, r, "/settings", "Password updated! That account will need to sign in with the new password.", "")
+	redirectWithFlash(w, r, "/settings?tab=family", "Password updated! That account will need to sign in with the new password.", "")
 }
 
 func (s *Server) handleSaveOAuthCredentials(w http.ResponseWriter, r *http.Request) {
@@ -385,14 +404,14 @@ func (s *Server) handleSaveOAuthCredentials(w http.ResponseWriter, r *http.Reque
 		r.Context(), p.HouseholdID, provider,
 		r.FormValue("client_id"), r.FormValue("client_secret"), r.FormValue("tenant_id"),
 	); err != nil {
-		redirectWithFlash(w, r, "/settings", "", err.Error())
+		redirectWithFlash(w, r, "/settings?tab=calendars", "", err.Error())
 		return
 	}
 	label := "Google"
 	if provider == "outlook" {
 		label = "Microsoft Outlook"
 	}
-	redirectWithFlash(w, r, "/settings", label+" two-way sync credentials saved! You can now click Connect.", "")
+	redirectWithFlash(w, r, "/settings?tab=calendars", label+" two-way sync credentials saved! You can now click Connect.", "")
 }
 
 func (s *Server) handleExportBackup(w http.ResponseWriter, r *http.Request) {
@@ -439,19 +458,19 @@ func (s *Server) handleExportBackup(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCheckUpdates(w http.ResponseWriter, r *http.Request) {
 	if s.Updates == nil {
-		http.Redirect(w, r, "/settings", http.StatusSeeOther)
+		http.Redirect(w, r, "/settings?tab=security", http.StatusSeeOther)
 		return
 	}
 	info := s.Updates.Get(r.Context(), true)
 	if info.UpdateAvailable {
-		redirectWithFlash(w, r, "/settings", "New version available: "+info.Latest+"!", "")
+		redirectWithFlash(w, r, "/settings?tab=security", "New version available: "+info.Latest+"!", "")
 		return
 	}
 	if info.Latest != "" {
-		redirectWithFlash(w, r, "/settings", "You are on the latest release ("+info.Current+").", "")
+		redirectWithFlash(w, r, "/settings?tab=security", "You are on the latest release ("+info.Current+").", "")
 		return
 	}
-	redirectWithFlash(w, r, "/settings", "Checked for updates (current: "+info.Current+").", "")
+	redirectWithFlash(w, r, "/settings?tab=security", "Checked for updates (current: "+info.Current+").", "")
 }
 
 // --- Calendar Sync Handlers ---
@@ -466,10 +485,10 @@ func (s *Server) handleAddICS(w http.ResponseWriter, r *http.Request) {
 		r.Context(), p.HouseholdID, memberID,
 		r.FormValue("name"), r.FormValue("ics_url"), r.FormValue("color"),
 	); err != nil {
-		redirectWithFlash(w, r, "/settings", "", err.Error())
+		redirectWithFlash(w, r, "/settings?tab=calendars", "", err.Error())
 		return
 	}
-	redirectWithFlash(w, r, "/settings", ".ics calendar feed connected — syncing events now!", "")
+	redirectWithFlash(w, r, "/settings?tab=calendars", ".ics calendar feed connected — syncing events now!", "")
 }
 
 func (s *Server) handleUpdateCalendar(w http.ResponseWriter, r *http.Request) {
@@ -481,10 +500,10 @@ func (s *Server) handleUpdateCalendar(w http.ResponseWriter, r *http.Request) {
 	color := strings.TrimSpace(r.FormValue("color"))
 	enabled := r.FormValue("enabled") != "0"
 	if err := s.Calendar.UpdateConnectionMeta(r.Context(), p.HouseholdID, r.PathValue("id"), memberID, color, enabled); err != nil {
-		redirectWithFlash(w, r, "/settings", "", err.Error())
+		redirectWithFlash(w, r, "/settings?tab=calendars", "", err.Error())
 		return
 	}
-	redirectWithFlash(w, r, "/settings", "Calendar assignment updated.", "")
+	redirectWithFlash(w, r, "/settings?tab=calendars", "Calendar assignment updated.", "")
 }
 
 func (s *Server) handleSubCalendarsModal(w http.ResponseWriter, r *http.Request) {
@@ -522,30 +541,30 @@ func (s *Server) handleAddSubCalendar(w http.ResponseWriter, r *http.Request) {
 		memberID, r.FormValue("color"), readOnly,
 	)
 	if err != nil {
-		redirectWithFlash(w, r, "/settings", "", err.Error())
+		redirectWithFlash(w, r, "/settings?tab=calendars", "", err.Error())
 		return
 	}
-	redirectWithFlash(w, r, "/settings", "Sub-calendar added and syncing!", "")
+	redirectWithFlash(w, r, "/settings?tab=calendars", "Sub-calendar added and syncing!", "")
 }
 
 func (s *Server) handleSyncCalendar(w http.ResponseWriter, r *http.Request) {
 	p := auth.FromContext(r.Context())
 	conn, err := s.Calendar.GetConnection(r.Context(), p.HouseholdID, r.PathValue("id"))
 	if err != nil {
-		redirectWithFlash(w, r, "/settings", "", "Calendar connection not found.")
+		redirectWithFlash(w, r, "/settings?tab=calendars", "", "Calendar connection not found.")
 		return
 	}
 	if err := s.Calendar.SyncConnection(r.Context(), conn); err != nil {
-		redirectWithFlash(w, r, "/settings", "", "Sync failed: "+err.Error())
+		redirectWithFlash(w, r, "/settings?tab=calendars", "", "Sync failed: "+err.Error())
 		return
 	}
-	redirectWithFlash(w, r, "/settings", "Synced "+conn.Name+"!", "")
+	redirectWithFlash(w, r, "/settings?tab=calendars", "Synced "+conn.Name+"!", "")
 }
 
 func (s *Server) handleDeleteCalendar(w http.ResponseWriter, r *http.Request) {
 	p := auth.FromContext(r.Context())
 	_ = s.Calendar.DeleteConnection(r.Context(), p.HouseholdID, r.PathValue("id"))
-	redirectWithFlash(w, r, "/settings", "Calendar disconnected.", "")
+	redirectWithFlash(w, r, "/settings?tab=calendars", "Calendar disconnected.", "")
 }
 
 func (s *Server) setOAuthState(w http.ResponseWriter) (string, error) {
@@ -580,12 +599,12 @@ func (s *Server) handleGoogleOAuthStart(w http.ResponseWriter, r *http.Request) 
 	p := auth.FromContext(r.Context())
 	state, err := s.setOAuthState(w)
 	if err != nil {
-		redirectWithFlash(w, r, "/settings", "", err.Error())
+		redirectWithFlash(w, r, "/settings?tab=calendars", "", err.Error())
 		return
 	}
 	authURL, err := s.Calendar.GoogleAuthURL(r.Context(), p.HouseholdID, state)
 	if err != nil {
-		redirectWithFlash(w, r, "/settings", "", err.Error())
+		redirectWithFlash(w, r, "/settings?tab=calendars", "", err.Error())
 		return
 	}
 	http.Redirect(w, r, authURL, http.StatusSeeOther)
@@ -594,16 +613,16 @@ func (s *Server) handleGoogleOAuthStart(w http.ResponseWriter, r *http.Request) 
 func (s *Server) handleGoogleOAuthCallback(w http.ResponseWriter, r *http.Request) {
 	p := auth.FromContext(r.Context())
 	if !s.verifyOAuthState(w, r) {
-		redirectWithFlash(w, r, "/settings", "", "OAuth state verification failed. Please try connecting Google again.")
+		redirectWithFlash(w, r, "/settings?tab=calendars", "", "OAuth state verification failed. Please try connecting Google again.")
 		return
 	}
 	if errParam := r.URL.Query().Get("error"); errParam != "" {
-		redirectWithFlash(w, r, "/settings", "", "Google OAuth cancelled: "+errParam)
+		redirectWithFlash(w, r, "/settings?tab=calendars", "", "Google OAuth cancelled: "+errParam)
 		return
 	}
 	pendToken, err := s.Calendar.StartPendingGoogleOAuth(r.Context(), p.HouseholdID, r.URL.Query().Get("code"))
 	if err != nil {
-		redirectWithFlash(w, r, "/settings", "", "Google connect failed: "+err.Error())
+		redirectWithFlash(w, r, "/settings?tab=calendars", "", "Google connect failed: "+err.Error())
 		return
 	}
 	http.Redirect(w, r, "/settings/calendars/select?pending="+url.QueryEscape(pendToken), http.StatusSeeOther)
@@ -613,12 +632,12 @@ func (s *Server) handleOutlookOAuthStart(w http.ResponseWriter, r *http.Request)
 	p := auth.FromContext(r.Context())
 	state, err := s.setOAuthState(w)
 	if err != nil {
-		redirectWithFlash(w, r, "/settings", "", err.Error())
+		redirectWithFlash(w, r, "/settings?tab=calendars", "", err.Error())
 		return
 	}
 	authURL, err := s.Calendar.OutlookAuthURL(r.Context(), p.HouseholdID, state)
 	if err != nil {
-		redirectWithFlash(w, r, "/settings", "", err.Error())
+		redirectWithFlash(w, r, "/settings?tab=calendars", "", err.Error())
 		return
 	}
 	http.Redirect(w, r, authURL, http.StatusSeeOther)
@@ -627,16 +646,16 @@ func (s *Server) handleOutlookOAuthStart(w http.ResponseWriter, r *http.Request)
 func (s *Server) handleOutlookOAuthCallback(w http.ResponseWriter, r *http.Request) {
 	p := auth.FromContext(r.Context())
 	if !s.verifyOAuthState(w, r) {
-		redirectWithFlash(w, r, "/settings", "", "OAuth state verification failed. Please try connecting Outlook again.")
+		redirectWithFlash(w, r, "/settings?tab=calendars", "", "OAuth state verification failed. Please try connecting Outlook again.")
 		return
 	}
 	if errParam := r.URL.Query().Get("error"); errParam != "" {
-		redirectWithFlash(w, r, "/settings", "", "Outlook OAuth cancelled: "+errParam)
+		redirectWithFlash(w, r, "/settings?tab=calendars", "", "Outlook OAuth cancelled: "+errParam)
 		return
 	}
 	pendToken, err := s.Calendar.StartPendingOutlookOAuth(r.Context(), p.HouseholdID, r.URL.Query().Get("code"))
 	if err != nil {
-		redirectWithFlash(w, r, "/settings", "", "Outlook connect failed: "+err.Error())
+		redirectWithFlash(w, r, "/settings?tab=calendars", "", "Outlook connect failed: "+err.Error())
 		return
 	}
 	http.Redirect(w, r, "/settings/calendars/select?pending="+url.QueryEscape(pendToken), http.StatusSeeOther)
@@ -647,7 +666,7 @@ func (s *Server) handleSelectCalendarsPage(w http.ResponseWriter, r *http.Reques
 	token := strings.TrimSpace(r.URL.Query().Get("pending"))
 	pend := s.Calendar.GetPendingOAuth(token, p.HouseholdID)
 	if pend == nil {
-		redirectWithFlash(w, r, "/settings", "", "Calendar selection session expired — please connect your account again.")
+		redirectWithFlash(w, r, "/settings?tab=calendars", "", "Calendar selection session expired — please connect your account again.")
 		return
 	}
 	shell, _ := s.shellProps(r, "Choose Calendars", "settings")
@@ -662,13 +681,13 @@ func (s *Server) handleSelectCalendarsPage(w http.ResponseWriter, r *http.Reques
 func (s *Server) handleSelectCalendarsSubmit(w http.ResponseWriter, r *http.Request) {
 	p := auth.FromContext(r.Context())
 	if err := r.ParseForm(); err != nil {
-		redirectWithFlash(w, r, "/settings", "", "Invalid form submission.")
+		redirectWithFlash(w, r, "/settings?tab=calendars", "", "Invalid form submission.")
 		return
 	}
 	token := strings.TrimSpace(r.FormValue("pending"))
 	pend := s.Calendar.GetPendingOAuth(token, p.HouseholdID)
 	if pend == nil {
-		redirectWithFlash(w, r, "/settings", "", "Calendar selection session expired — please connect again.")
+		redirectWithFlash(w, r, "/settings?tab=calendars", "", "Calendar selection session expired — please connect again.")
 		return
 	}
 
@@ -701,5 +720,5 @@ func (s *Server) handleSelectCalendarsSubmit(w http.ResponseWriter, r *http.Requ
 		redirectWithFlash(w, r, "/settings/calendars/select?pending="+url.QueryEscape(token), "", err.Error())
 		return
 	}
-	redirectWithFlash(w, r, "/settings", fmt.Sprintf("Connected %d calendar(s) and syncing now!", n), "")
+	redirectWithFlash(w, r, "/settings?tab=calendars", fmt.Sprintf("Connected %d calendar(s) and syncing now!", n), "")
 }
