@@ -41,12 +41,20 @@ html.dark {
   --color-amber-700: #FBBF24;
   --color-amber-800: #FCD34D;
   --color-amber-900: #FDE68A;
+  --color-amber-950: #FEF3C7;
+  --color-sky-50: rgba(14, 165, 233, 0.14);
+  --color-sky-100: rgba(14, 165, 233, 0.22);
+  --color-sky-200: rgba(14, 165, 233, 0.35);
+  --color-sky-700: #38BDF8;
+  --color-sky-800: #7DD3FC;
+  --color-sky-900: #BAE6FD;
   --color-emerald-50: rgba(16, 185, 129, 0.13);
   --color-emerald-100: rgba(16, 185, 129, 0.20);
   --color-emerald-200: rgba(16, 185, 129, 0.32);
   --color-emerald-700: #34D399;
   --color-emerald-800: #6EE7B7;
   --color-emerald-900: #A7F3D0;
+  --color-emerald-950: #D1FAE5;
   --color-rose-50: rgba(244, 63, 94, 0.14);
   --color-rose-100: rgba(244, 63, 94, 0.22);
   --color-rose-200: rgba(244, 63, 94, 0.35);
@@ -54,6 +62,7 @@ html.dark {
   --color-rose-700: #FDA4AF;
   --color-rose-800: #FECDD3;
   --color-rose-900: #FFE4E6;
+  --color-rose-950: #FFF1F2;
 }
 
 /* Accent Theme Palettes (Light + Dark) */
