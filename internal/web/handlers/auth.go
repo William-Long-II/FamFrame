@@ -128,7 +128,7 @@ func (s *Server) handlePinSubmit(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, templates.PinPromptPage(nextURL, "Incorrect Parent PIN."))
 		return
 	}
-	s.Auth.SetPinUnlockedCookie(w)
+	s.Auth.SetPinUnlockedCookie(w, p.KioskDeviceID)
 	http.Redirect(w, r, nextURL, http.StatusSeeOther)
 }
 

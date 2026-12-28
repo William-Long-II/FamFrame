@@ -8,9 +8,19 @@ Security patches are actively released for the latest minor version line:
 
 | Version | Supported |
 | ------- | --------- |
-| `v1.2.x` | :white_check_mark: Yes |
-| `v1.1.x` | :x: Upgrade to latest `v1.2.x` |
-| `v1.0.x` | :x: Upgrade to latest `v1.2.x` |
+| `v1.3.x` | :white_check_mark: Yes |
+| `v1.2.x` | :x: Upgrade to latest `v1.3.x` |
+| `v1.0.x` – `v1.1.x` | :x: Upgrade to latest `v1.3.x` |
+
+## Built-In Security Controls
+
+FamFrame is built with defense-in-depth out of the box:
+
+- **Zero-shell scratch container** running as non-root UID `10001` with zero OS packages.
+- **Encrypted credentials at rest** (AES-256-GCM via `APP_ENCRYPTION_KEY`) for OAuth/OIDC client secrets and refresh tokens.
+- **Argon2id / bcrypt hashed passwords & Parent PINs**, HMAC-SHA256 signed device-bound PIN unlock cookies, and `HttpOnly` + `SameSite=Lax` + `Secure` session cookies.
+- **CSRF Origin & `Sec-Fetch-Site` enforcement**, hardened HTTP security headers (`X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`, HSTS), per-IP rate limiting on authentication/PIN/pairing endpoints, and outbound SSRF protection on `.ics` / OIDC URLs.
+- **Invite-only SSO & WebAuthn Passkeys** — external sign-ins never auto-create accounts for uninvited emails.
 
 ## Reporting a Vulnerability
 
@@ -37,6 +47,6 @@ Instead, please report them privately using GitHub's built-in **Private Vulnerab
 If you run FamFrame on a public domain:
 
 - Always serve FamFrame behind **HTTPS** (e.g., Caddy, Traefik, or Nginx) and set `COOKIE_SECURE=true` and `BASE_URL=https://...`.
-- Generate a unique random 32-byte hex `ENCRYPTION_KEY` (`openssl rand -hex 32`) — never reuse the example key.
+- Generate a unique random 32-byte hex `APP_ENCRYPTION_KEY` (`openssl rand -hex 32`) — never reuse the example key.
 - Set a **Parent PIN** under **Settings → Wall Kiosks** for wall-mounted displays so kids or guests can't modify household settings.
 - Keep your container updated (`docker compose pull && docker compose up -d`).

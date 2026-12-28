@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"flag"
 	"log/slog"
 	"net/http"
 	"os"
@@ -30,12 +31,33 @@ import (
 )
 
 func main() {
+	healthcheck := flag.Bool("healthcheck", false, "probe local /healthz endpoint and exit")
+	flag.Parse()
+	if *healthcheck {
+		port := strings.TrimSpace(os.Getenv("PORT"))
+		if port == "" {
+			port = "8080"
+		}
+		client := &http.Client{Timeout: 3 * time.Second}
+		resp, err := client.Get("http://127.0.0.1:" + port + "/healthz")
+		if err != nil || resp.StatusCode != http.StatusOK {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+
 	loadDotEnv(".env")
 
 	cfg, err := config.Load()
 	if err != nil {
 		slog.Error("load config failed", "err", err)
 		os.Exit(1)
+	}
+	if cfg.EphemeralKey {
+		slog.Warn("APP_ENCRYPTION_KEY is not set; using an ephemeral key (OAuth/OIDC secrets will not survive restart)")
+	}
+	if strings.HasPrefix(strings.ToLower(cfg.BaseURL), "https://") && !cfg.CookieSecure {
+		slog.Warn("BASE_URL uses https:// but COOKIE_SECURE is false; set COOKIE_SECURE=true in production")
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -55,6 +77,8 @@ func main() {
 	slog.Info("database ready and migrations applied")
 
 	broker := sse.NewBroker()
+	authSvc := auth.NewService(pool, cfg.CookieSecure, cfg.BaseURL, cfg.EncryptionKey)
+	authSvc.StartCleanupWorker(ctx)
 	calSvc := calendar.NewService(pool, cfg, broker)
 	calSvc.StartSyncWorker(ctx, 5*time.Minute)
 	photoSvc := photos.NewService(pool, cfg.PhotosDir, broker)
@@ -62,7 +86,7 @@ func main() {
 
 	srv := &handlers.Server{
 		Cfg:      cfg,
-		Auth:     auth.NewService(pool, cfg.CookieSecure, cfg.BaseURL, cfg.EncryptionKey),
+		Auth:     authSvc,
 		Members:  members.NewService(pool),
 		Calendar: calSvc,
 		Chores:   chores.NewService(pool, broker),
@@ -80,6 +104,8 @@ func main() {
 		Addr:              ":" + cfg.Port,
 		Handler:           srv.Routes(),
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    1 << 20,
 	}
 
 	go func() {

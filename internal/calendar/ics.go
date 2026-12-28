@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"famframe/internal/netguard"
 )
 
 type parsedICSEvent struct {
@@ -22,13 +24,16 @@ type parsedICSEvent struct {
 }
 
 func (s *Service) syncICS(ctx context.Context, conn *Connection) error {
+	if _, err := netguard.ValidateOutboundURL(conn.ICSURL); err != nil {
+		return fmt.Errorf("unsafe ics url: %w", err)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, conn.ICSURL, nil)
 	if err != nil {
 		return fmt.Errorf("build ics request: %w", err)
 	}
 	req.Header.Set("User-Agent", "FamFrame/1.0")
 
-	client := &http.Client{Timeout: 20 * time.Second}
+	client := netguard.NewSafeHTTPClient(20 * time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("fetch ics feed: %w", err)

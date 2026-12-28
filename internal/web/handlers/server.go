@@ -45,13 +45,23 @@ type Server struct {
 
 func (s *Server) Routes() http.Handler {
 	mux := http.NewServeMux()
+	authLimiter := newIPRateLimiter(12, time.Minute)
 
 	// Healthcheck & Static PWA assets
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
 	})
-	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static.Files)))
+	staticFS := http.StripPrefix("/static/", http.FileServerFS(static.Files))
+	mux.Handle("GET /static/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/static/sw.js" {
+			w.Header().Set("Cache-Control", "no-cache")
+		} else {
+			w.Header().Set("Cache-Control", "public, max-age=3600")
+		}
+		staticFS.ServeHTTP(w, r)
+	}))
 	// Serve service worker at root scope fallback if needed
 	mux.HandleFunc("GET /manifest.json", func(w http.ResponseWriter, r *http.Request) {
 		b, err := fs.ReadFile(static.Files, "manifest.json")
@@ -60,17 +70,18 @@ func (s *Server) Routes() http.Handler {
 			return
 		}
 		w.Header().Set("Content-Type", "application/manifest+json")
+		w.Header().Set("Cache-Control", "public, max-age=3600")
 		_, _ = w.Write(b)
 	})
 
-	// Public Auth & Kiosk Pairing
+	// Public Auth & Kiosk Pairing (rate-limited against brute force)
 	mux.HandleFunc("GET /setup", s.handleSetupForm)
-	mux.HandleFunc("POST /setup", s.handleSetupSubmit)
+	mux.HandleFunc("POST /setup", s.rateLimit(authLimiter, s.handleSetupSubmit))
 	mux.HandleFunc("GET /login", s.handleLoginForm)
-	mux.HandleFunc("POST /login", s.handleLoginSubmit)
+	mux.HandleFunc("POST /login", s.rateLimit(authLimiter, s.handleLoginSubmit))
 	mux.HandleFunc("POST /logout", s.handleLogout)
 	mux.HandleFunc("GET /pair", s.handlePairForm)
-	mux.HandleFunc("POST /pair", s.handlePairSubmit)
+	mux.HandleFunc("POST /pair", s.rateLimit(authLimiter, s.handlePairSubmit))
 
 	// Public SSO (Google, Microsoft, Generic OIDC) & WebAuthn Passkey Sign-In
 	mux.HandleFunc("GET /auth/google/start", s.handleGoogleLoginStart)
@@ -79,8 +90,8 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /auth/microsoft/callback", s.handleMicrosoftLoginCallback)
 	mux.HandleFunc("GET /auth/oidc/start", s.handleOIDCLoginStart)
 	mux.HandleFunc("GET /auth/oidc/callback", s.handleOIDCLoginCallback)
-	mux.HandleFunc("POST /auth/passkey/login/begin", s.handlePasskeyLoginBegin)
-	mux.HandleFunc("POST /auth/passkey/login/finish", s.handlePasskeyLoginFinish)
+	mux.HandleFunc("POST /auth/passkey/login/begin", s.rateLimit(authLimiter, s.handlePasskeyLoginBegin))
+	mux.HandleFunc("POST /auth/passkey/login/finish", s.rateLimit(authLimiter, s.handlePasskeyLoginFinish))
 
 	// Token-authenticated public ingest webhooks (OwnTracks, Generic Location, Android Bus Alerts)
 	mux.HandleFunc("POST /api/location/owntracks/{token}", s.handleOwnTracksWebhook)
@@ -94,7 +105,7 @@ func (s *Server) Routes() http.Handler {
 	authed.HandleFunc("POST /notes", s.handleNoteCreate)
 	authed.HandleFunc("POST /notes/{id}/delete", s.handleNoteDelete)
 	authed.HandleFunc("GET /pin", s.handlePinForm)
-	authed.HandleFunc("POST /pin", s.handlePinSubmit)
+	authed.HandleFunc("POST /pin", s.rateLimit(authLimiter, s.handlePinSubmit))
 	authed.HandleFunc("GET /account", s.handleAccount)
 	authed.HandleFunc("POST /auth/passkey/register/begin", s.handlePasskeyRegisterBegin)
 	authed.HandleFunc("POST /auth/passkey/register/finish", s.handlePasskeyRegisterFinish)
@@ -202,7 +213,7 @@ func (s *Server) Routes() http.Handler {
 	authed.HandleFunc("POST /settings/calendars/select", s.requireAdmin(s.handleSelectCalendarsSubmit))
 
 	mux.Handle("/", s.Auth.RequireAuth(authed))
-	return mux
+	return s.securityHeadersMiddleware(s.csrfOriginMiddleware(gzipMiddleware(mux)))
 }
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, comp templ.Component) {

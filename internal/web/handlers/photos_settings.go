@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -600,12 +601,19 @@ func (s *Server) setOAuthState(w http.ResponseWriter) (string, error) {
 func (s *Server) verifyOAuthState(w http.ResponseWriter, r *http.Request) bool {
 	c, err := r.Cookie(oauthStateCookie)
 	http.SetCookie(w, &http.Cookie{
-		Name:   oauthStateCookie,
-		Value:  "",
-		Path:   "/",
-		MaxAge: -1,
+		Name:     oauthStateCookie,
+		Value:    "",
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   s.Cfg.CookieSecure,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   -1,
 	})
-	return err == nil && c.Value != "" && c.Value == r.URL.Query().Get("state")
+	if err != nil || c.Value == "" {
+		return false
+	}
+	state := r.URL.Query().Get("state")
+	return subtle.ConstantTimeCompare([]byte(c.Value), []byte(state)) == 1
 }
 
 func (s *Server) handleGoogleOAuthStart(w http.ResponseWriter, r *http.Request) {

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"famframe/internal/crypto"
+	"famframe/internal/netguard"
 
 	"golang.org/x/oauth2"
 )
@@ -69,6 +70,9 @@ func (s *Service) SaveOIDCConfig(ctx context.Context, householdID, displayName, 
 	if issuerURL == "" || clientID == "" {
 		return errors.New("OIDC Issuer URL and Client ID are required")
 	}
+	if _, err := netguard.ValidateOutboundURL(issuerURL); err != nil {
+		return fmt.Errorf("invalid OIDC Issuer URL: %w", err)
+	}
 
 	if clientSecret == "" {
 		var existing []byte
@@ -98,11 +102,14 @@ func (s *Service) SaveOIDCConfig(ctx context.Context, householdID, displayName, 
 
 func (s *Service) fetchOIDCDiscovery(ctx context.Context, issuerURL string) (*oidcDiscovery, error) {
 	wellKnown := strings.TrimRight(issuerURL, "/") + "/.well-known/openid-configuration"
+	if _, err := netguard.ValidateOutboundURL(wellKnown); err != nil {
+		return nil, fmt.Errorf("unsafe OIDC discovery URL: %w", err)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, wellKnown, nil)
 	if err != nil {
 		return nil, err
 	}
-	client := &http.Client{Timeout: 8 * time.Second}
+	client := netguard.NewSafeHTTPClient(8 * time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("fetch OIDC discovery: %w", err)

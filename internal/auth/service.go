@@ -2,11 +2,15 @@ package auth
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math/big"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -615,16 +619,63 @@ func (s *Service) SetKioskCookie(w http.ResponseWriter, token string) {
 	})
 }
 
-func (s *Service) SetPinUnlockedCookie(w http.ResponseWriter) {
+func (s *Service) signPinUnlockToken(kioskDeviceID string, expiresAt time.Time) string {
+	expStr := strconv.FormatInt(expiresAt.Unix(), 10)
+	mac := hmac.New(sha256.New, s.encKey)
+	mac.Write([]byte("pin:" + kioskDeviceID + ":" + expStr))
+	return expStr + "." + hex.EncodeToString(mac.Sum(nil))
+}
+
+func (s *Service) verifyPinUnlockToken(token, kioskDeviceID string, now time.Time) bool {
+	expStr, sigHex, ok := strings.Cut(token, ".")
+	if !ok || expStr == "" || sigHex == "" || kioskDeviceID == "" {
+		return false
+	}
+	expUnix, err := strconv.ParseInt(expStr, 10, 64)
+	if err != nil || now.Unix() > expUnix {
+		return false
+	}
+	gotSig, err := hex.DecodeString(sigHex)
+	if err != nil {
+		return false
+	}
+	mac := hmac.New(sha256.New, s.encKey)
+	mac.Write([]byte("pin:" + kioskDeviceID + ":" + expStr))
+	return hmac.Equal(gotSig, mac.Sum(nil))
+}
+
+func (s *Service) SetPinUnlockedCookie(w http.ResponseWriter, kioskDeviceID string) {
+	exp := time.Now().Add(15 * time.Minute)
 	http.SetCookie(w, &http.Cookie{
 		Name:     PinCookieName,
-		Value:    "1",
+		Value:    s.signPinUnlockToken(kioskDeviceID, exp),
 		Path:     "/",
 		HttpOnly: true,
 		Secure:   s.cookieSecure,
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   15 * 60,
 	})
+}
+
+// StartCleanupWorker periodically prunes expired sessions and pairing codes to keep PostgreSQL lean.
+func (s *Service) StartCleanupWorker(ctx context.Context) {
+	prune := func() {
+		_, _ = s.db.Exec(ctx, `DELETE FROM sessions WHERE expires_at < NOW()`)
+		_, _ = s.db.Exec(ctx, `DELETE FROM kiosk_pairing_codes WHERE expires_at < NOW() - INTERVAL '1 day'`)
+	}
+	go func() {
+		prune()
+		t := time.NewTicker(6 * time.Hour)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				prune()
+			}
+		}
+	}()
 }
 
 // AuthenticateRequest resolves either a user session or a kiosk device cookie.
@@ -669,7 +720,7 @@ func (s *Service) AuthenticateRequest(r *http.Request) *Principal {
 			p.IsKiosk = true
 			p.Role = "kiosk"
 			p.HasParentPIN = pinHash != ""
-			if pc, err := r.Cookie(PinCookieName); err == nil && pc.Value == "1" {
+			if pc, err := r.Cookie(PinCookieName); err == nil && s.verifyPinUnlockToken(pc.Value, p.KioskDeviceID, time.Now()) {
 				p.PinUnlocked = true
 			}
 			// Touch last_seen_at asynchronously

@@ -13,6 +13,7 @@ type Config struct {
 	BaseURL               string
 	DatabaseURL           string
 	EncryptionKey         []byte
+	EphemeralKey          bool
 	CookieSecure          bool
 	PhotosDir             string
 	GoogleClientID        string
@@ -48,6 +49,7 @@ func Load() (*Config, error) {
 			return nil, fmt.Errorf("generate ephemeral key: %w", err)
 		}
 		cfg.EncryptionKey = buf
+		cfg.EphemeralKey = true
 	} else {
 		key, err := hex.DecodeString(keyHex)
 		if err != nil || len(key) != 32 {
