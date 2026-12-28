@@ -12,6 +12,7 @@ import (
 	"famframe/internal/chores"
 	"famframe/internal/config"
 	"famframe/internal/lists"
+	"famframe/internal/location"
 	"famframe/internal/meals"
 	"famframe/internal/members"
 	"famframe/internal/photos"
@@ -31,6 +32,7 @@ type Server struct {
 	Chores   *chores.Service
 	Meals    *meals.Service
 	Lists    *lists.Service
+	Location *location.Service
 	Photos   *photos.Service
 	Weather  *weather.Client
 	Broker   *sse.Broker
@@ -65,6 +67,11 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /pair", s.handlePairForm)
 	mux.HandleFunc("POST /pair", s.handlePairSubmit)
 
+	// Token-authenticated public ingest webhooks (OwnTracks, Generic Location, Android Bus Alerts)
+	mux.HandleFunc("POST /api/location/owntracks/{token}", s.handleOwnTracksWebhook)
+	mux.HandleFunc("POST /api/location/report/{token}", s.handleGenericLocationWebhook)
+	mux.HandleFunc("POST /api/bus/webhook/{token}", s.handleBusWebhook)
+
 	// Authenticated routes
 	authed := http.NewServeMux()
 	authed.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
@@ -74,6 +81,7 @@ func (s *Server) Routes() http.Handler {
 	authed.HandleFunc("POST /pin", s.handlePinSubmit)
 	authed.HandleFunc("GET /events", s.handleSSE)
 	authed.HandleFunc("GET /api/screensaver", s.handleScreensaverAPI)
+	authed.HandleFunc("GET /bus/banner", s.handleBusBannerPartial)
 
 	// Calendar
 	authed.HandleFunc("GET /calendar", s.handleCalendar)
@@ -126,6 +134,19 @@ func (s *Server) Routes() http.Handler {
 	authed.HandleFunc("POST /photos/{id}/delete", s.requireAdmin(s.handlePhotoDelete))
 	authed.HandleFunc("GET /photos/file/{filename}", s.handlePhotoFile)
 
+	// Family Map & School Bus Tracker
+	authed.HandleFunc("GET /map", s.handleMap)
+	authed.HandleFunc("POST /map/checkin", s.handleMapCheckIn)
+	authed.HandleFunc("POST /map/places", s.requireAdmin(s.handlePlaceCreate))
+	authed.HandleFunc("POST /map/places/{id}/delete", s.requireAdmin(s.handlePlaceDelete))
+	authed.HandleFunc("POST /map/bus/test", s.requireAdmin(s.handleBusTest))
+	authed.HandleFunc("POST /map/bus/{id}/delete", s.requireAdmin(s.handleBusEventDelete))
+	authed.HandleFunc("POST /map/bus/clear", s.requireAdmin(s.handleBusClear))
+	authed.HandleFunc("POST /map/bus/rotate-token", s.requireAdmin(s.handleBusRotateToken))
+	authed.HandleFunc("POST /map/members/{id}/bus-aliases", s.requireAdmin(s.handleMemberBusAliases))
+	authed.HandleFunc("POST /map/members/{id}/rotate-token", s.requireAdmin(s.handleMemberRotateLocationToken))
+	authed.HandleFunc("GET /map/members/{id}/qr", s.requireAdmin(s.handleMemberLocationQR))
+
 	// Settings (PIN-protected on Kiosk if Parent PIN is set)
 	authed.HandleFunc("GET /settings", s.requireAdmin(s.handleSettings))
 	authed.HandleFunc("POST /settings/household", s.requireAdmin(s.handleUpdateHousehold))
@@ -173,14 +194,20 @@ func (s *Server) shellProps(r *http.Request, title, activeNav string) (templates
 		loc = time.UTC
 	}
 	wx := s.Weather.GetCurrent(r.Context(), h.WeatherLat, h.WeatherLon, h.TempUnit, h.WeatherCity)
+	var busAlerts []location.BusEvent
+	if s.Location != nil {
+		busAlerts, _ = s.Location.ListBusEvents(r.Context(), p.HouseholdID, time.Now().Add(-2*time.Hour), 3)
+	}
 	return templates.ShellProps{
-		Title:     title,
-		ActiveNav: activeNav,
-		Principal: p,
-		Household: h,
-		Weather:   wx,
-		FlashMsg:  r.URL.Query().Get("msg"),
-		FlashErr:  r.URL.Query().Get("err"),
+		Title:           title,
+		ActiveNav:       activeNav,
+		Principal:       p,
+		Household:       h,
+		Weather:         wx,
+		RecentBusEvents: busAlerts,
+		Loc:             loc,
+		FlashMsg:        r.URL.Query().Get("msg"),
+		FlashErr:        r.URL.Query().Get("err"),
 	}, loc
 }
 

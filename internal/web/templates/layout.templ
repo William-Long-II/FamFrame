@@ -3,17 +3,21 @@ package templates
 import (
 	"encoding/json"
 	"famframe/internal/auth"
+	"famframe/internal/location"
 	"famframe/internal/weather"
+	"time"
 )
 
 type ShellProps struct {
-	Title       string
-	ActiveNav   string // "calendar", "chores", "meals", "lists", "photos", "settings"
-	Principal   *auth.Principal
-	Household   *auth.Household
-	Weather     *weather.Current
-	FlashMsg    string
-	FlashErr    string
+	Title           string
+	ActiveNav       string // "calendar", "chores", "meals", "lists", "map", "photos", "settings"
+	Principal       *auth.Principal
+	Household       *auth.Household
+	Weather         *weather.Current
+	RecentBusEvents []location.BusEvent
+	Loc             *time.Location
+	FlashMsg        string
+	FlashErr        string
 }
 
 func shellAlpineConfig(h *auth.Household, isKiosk bool) string {
@@ -130,6 +134,7 @@ templ AppShell(props ShellProps) {
 							@navItem("/chores", "Chores", "chores", props.ActiveNav == "chores")
 							@navItem("/meals", "Meals", "meals", props.ActiveNav == "meals")
 							@navItem("/lists", "Lists", "lists", props.ActiveNav == "lists")
+							@navItem("/map", "Map & Bus", "map", props.ActiveNav == "map")
 							@navItem("/photos", "Photos", "photos", props.ActiveNav == "photos")
 							if props.Principal == nil || props.Principal.CanAccessSettings() {
 								@navItem("/settings", "Settings", "settings", props.ActiveNav == "settings")
@@ -243,6 +248,8 @@ templ AppShell(props ShellProps) {
 						</div>
 					</header>
 
+					@BusAlertBanner(props)
+
 					<!-- Auto-dismissing Flash Toast -->
 					if props.FlashMsg != "" {
 						<div
@@ -274,14 +281,15 @@ templ AppShell(props ShellProps) {
 			</div>
 
 			<!-- Mobile Bottom Navigation Bar (< 768px only) -->
-			<nav class="md:hidden fixed bottom-0 inset-x-0 z-30 bg-surface/95 backdrop-blur-md border-t border-stone-200/80 px-1.5 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] flex items-center justify-around">
-				@mobileNavItem("/calendar", "Calendar", "calendar", props.ActiveNav == "calendar")
+			<nav class="md:hidden fixed bottom-0 inset-x-0 z-30 bg-surface/95 backdrop-blur-md border-t border-stone-200/80 px-1 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] flex items-center justify-around gap-0.5">
+				@mobileNavItem("/calendar", "Cal", "calendar", props.ActiveNav == "calendar")
 				@mobileNavItem("/chores", "Chores", "chores", props.ActiveNav == "chores")
 				@mobileNavItem("/meals", "Meals", "meals", props.ActiveNav == "meals")
 				@mobileNavItem("/lists", "Lists", "lists", props.ActiveNav == "lists")
+				@mobileNavItem("/map", "Map", "map", props.ActiveNav == "map")
 				@mobileNavItem("/photos", "Photos", "photos", props.ActiveNav == "photos")
 				if props.Principal == nil || props.Principal.CanAccessSettings() {
-					@mobileNavItem("/settings", "Settings", "settings", props.ActiveNav == "settings")
+					@mobileNavItem("/settings", "More", "settings", props.ActiveNav == "settings")
 				}
 			</nav>
 
@@ -410,11 +418,72 @@ templ navItem(href, label, icon string, active bool) {
 templ mobileNavItem(href, label, icon string, active bool) {
 	<a
 		href={ templ.SafeURL(href) }
-		class={ "flex flex-col items-center justify-center py-1.5 px-2 rounded-xl min-w-[52px] transition",
+		class={ "flex-1 min-w-0 flex flex-col items-center justify-center py-1.5 px-0.5 rounded-xl transition",
 			templ.KV("text-brand font-bold bg-brand/10", active),
 			templ.KV("text-ink-muted font-medium", !active) }
 	>
-		@NavIcon(icon, "w-5 h-5")
-		<span class="text-[11px] mt-1">{ label }</span>
+		@NavIcon(icon, "w-5 h-5 shrink-0")
+		<span class="text-[10px] mt-0.5 truncate max-w-full">{ label }</span>
 	</a>
+}
+
+templ BusAlertBanner(props ShellProps) {
+	<div
+		id="bus-alert-banner"
+		hx-get="/bus/banner"
+		hx-trigger="ff:bus from:body"
+		hx-swap="outerHTML"
+	>
+		if len(props.RecentBusEvents) > 0 && props.ActiveNav != "map" {
+			<div class="mx-4 sm:mx-6 mt-3 px-4 py-2.5 rounded-2xl bg-amber-50 border border-amber-200/90 text-amber-950 flex flex-wrap items-center justify-between gap-2 card-soft">
+				<div class="flex items-center gap-2.5 min-w-0 flex-1">
+					<span class="text-lg shrink-0">🚌</span>
+					<div class="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs sm:text-sm">
+						<span class="font-bold whitespace-nowrap">
+							if props.RecentBusEvents[0].MemberName != "" {
+								{ props.RecentBusEvents[0].MemberEmoji } { props.RecentBusEvents[0].MemberName }
+							} else {
+								School Bus
+							}
+							if props.RecentBusEvents[0].BusLabel != "" {
+								<span> · { props.RecentBusEvents[0].BusLabel }</span>
+							}
+						</span>
+						<span class="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-900 text-[11px] font-bold uppercase">
+							{ busStatusLabel(props.RecentBusEvents[0].Status) }
+						</span>
+						<span class="text-amber-900/90 truncate">{ props.RecentBusEvents[0].RawMessage }</span>
+						<span class="text-[11px] font-semibold text-amber-800/80 whitespace-nowrap">
+							{ formatBusTime(props.RecentBusEvents[0].ReceivedAt, props.Loc) }
+						</span>
+					</div>
+				</div>
+				<a href="/map" class="shrink-0 px-3 py-1 rounded-xl bg-amber-200/70 hover:bg-amber-200 text-amber-950 text-xs font-bold whitespace-nowrap transition">
+					View Bus &amp; Map →
+				</a>
+			</div>
+		}
+	</div>
+}
+
+func busStatusLabel(status string) string {
+	switch status {
+	case "boarded":
+		return "Boarded"
+	case "exited":
+		return "Off Bus"
+	case "approaching":
+		return "Approaching"
+	case "delayed":
+		return "Delayed"
+	default:
+		return "Update"
+	}
+}
+
+func formatBusTime(t time.Time, loc *time.Location) string {
+	if loc != nil {
+		t = t.In(loc)
+	}
+	return t.Format("3:04 PM")
 }

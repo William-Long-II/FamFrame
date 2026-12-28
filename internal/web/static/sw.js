@@ -1,4 +1,4 @@
-const CACHE_NAME = 'famframe-static-v9';
+const CACHE_NAME = 'famframe-static-v11';
 const STATIC_ASSETS = [
   '/static/css/app.css',
   '/static/js/htmx.min.js',

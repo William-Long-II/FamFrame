@@ -1,0 +1,623 @@
+package templates
+
+import (
+	"encoding/json"
+	"famframe/internal/location"
+	"fmt"
+	"time"
+)
+
+type MapData struct {
+	Shell           ShellProps
+	Members         []location.MemberLocation
+	Places          []location.SavedPlace
+	BusEvents       []location.BusEvent
+	BusWebhookToken string
+	BaseURL         string
+	Loc             *time.Location
+	Now             time.Time
+	DefaultLat      float64
+	DefaultLon      float64
+	DefaultZoom     int
+	CanAdmin        bool
+}
+
+func mapPayloadJSON(data MapData) string {
+	type pin struct {
+		ID      string  `json:"id"`
+		Name    string  `json:"name"`
+		Emoji   string  `json:"emoji"`
+		Color   string  `json:"color"`
+		Lat     float64 `json:"lat"`
+		Lon     float64 `json:"lon"`
+		Place   string  `json:"place"`
+		Battery int     `json:"battery"`
+		Ago     string  `json:"ago"`
+	}
+	type placePin struct {
+		Name   string  `json:"name"`
+		Icon   string  `json:"icon"`
+		Lat    float64 `json:"lat"`
+		Lon    float64 `json:"lon"`
+		Radius int     `json:"radius"`
+	}
+	pins := make([]pin, 0)
+	for _, m := range data.Members {
+		if !m.HasLocation {
+			continue
+		}
+		place := "On the move"
+		if m.PlaceName != "" {
+			place = m.PlaceIcon + " At " + m.PlaceName
+		}
+		pins = append(pins, pin{
+			ID:      m.MemberID,
+			Name:    m.MemberName,
+			Emoji:   m.MemberEmoji,
+			Color:   m.MemberColor,
+			Lat:     m.Lat,
+			Lon:     m.Lon,
+			Place:   place,
+			Battery: m.Battery,
+			Ago:     location.RelativeTime(m.UpdatedAt, data.Now),
+		})
+	}
+	places := make([]placePin, 0, len(data.Places))
+	for _, pl := range data.Places {
+		places = append(places, placePin{
+			Name:   pl.Name,
+			Icon:   pl.Icon,
+			Lat:    pl.Lat,
+			Lon:    pl.Lon,
+			Radius: pl.RadiusM,
+		})
+	}
+	b, _ := json.Marshal(map[string]any{
+		"defaultLat":  data.DefaultLat,
+		"defaultLon":  data.DefaultLon,
+		"defaultZoom": data.DefaultZoom,
+		"pins":        pins,
+		"places":      places,
+	})
+	return string(b)
+}
+
+func googleMapsURL(lat, lon float64) string {
+	return fmt.Sprintf("https://www.google.com/maps/search/?api=1&query=%.6f,%.6f", lat, lon)
+}
+
+func busStatusBadgeClass(status string) string {
+	switch status {
+	case "boarded":
+		return "bg-emerald-100 text-emerald-800"
+	case "exited":
+		return "bg-sky-100 text-sky-800"
+	case "approaching":
+		return "bg-amber-100 text-amber-900"
+	case "delayed":
+		return "bg-rose-100 text-rose-800"
+	default:
+		return "bg-cream text-ink-muted"
+	}
+}
+
+templ MapPage(data MapData) {
+	@AppShell(data.Shell) {
+		<link rel="stylesheet" href="/static/vendor/leaflet.css"/>
+		<script src="/static/vendor/leaflet.js"></script>
+		<script src="/static/js/map.js" defer></script>
+
+		<div
+			class="space-y-4"
+			x-data="{
+				showPlaceForm: false,
+				showSetup: false,
+				setupTab: 'bus',
+				showCheckIn: false,
+				checkInMemberId: '',
+				checkInBusy: false,
+				checkInErr: '',
+				placeLat: '',
+				placeLon: '',
+				placeGpsBusy: false,
+				copiedKey: '',
+				qrMemberId: '',
+				copyText(key, text) {
+					navigator.clipboard?.writeText(text);
+					this.copiedKey = key;
+					setTimeout(() => { if (this.copiedKey === key) this.copiedKey = ''; }, 2200);
+				},
+				useGpsForPlace() {
+					if (!navigator.geolocation) return;
+					this.placeGpsBusy = true;
+					navigator.geolocation.getCurrentPosition(
+						(pos) => {
+							this.placeLat = pos.coords.latitude.toFixed(6);
+							this.placeLon = pos.coords.longitude.toFixed(6);
+							this.placeGpsBusy = false;
+						},
+						() => { this.placeGpsBusy = false; },
+						{ enableHighAccuracy: true, timeout: 10000 }
+					);
+				},
+				submitBrowserCheckIn() {
+					if (!navigator.geolocation) {
+						this.checkInErr = 'Browser geolocation is not available on this device.';
+						return;
+					}
+					this.checkInBusy = true;
+					this.checkInErr = '';
+					navigator.geolocation.getCurrentPosition(
+						(pos) => {
+							this.$refs.ciLat.value = pos.coords.latitude.toFixed(6);
+							this.$refs.ciLon.value = pos.coords.longitude.toFixed(6);
+							this.$refs.ciAcc.value = Math.round(pos.coords.accuracy || 0);
+							this.$refs.checkInForm.submit();
+						},
+						(err) => {
+							this.checkInBusy = false;
+							this.checkInErr = err.message || 'Location permission denied.';
+						},
+						{ enableHighAccuracy: true, timeout: 12000 }
+					);
+				}
+			}"
+			@keydown.escape.window="showPlaceForm = false; showSetup = false; showCheckIn = false; qrMemberId = ''"
+		>
+			<!-- Top Toolbar -->
+			<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-surface p-4 rounded-3xl border border-stone-200/75 card-soft">
+				<div>
+					<h1 class="text-xl font-bold tracking-tight text-ink">Family Map &amp; School Bus</h1>
+					<p class="text-xs text-ink-muted mt-0.5">Open, provider-agnostic location sharing (OwnTracks / webhooks) and live Where&apos;sTheBus alerts.</p>
+				</div>
+				<div class="flex items-center gap-2 flex-wrap">
+					<button
+						type="button"
+						@click="showCheckIn = true"
+						class="inline-flex items-center gap-1.5 px-3.5 h-10 rounded-2xl bg-sage hover:opacity-90 text-white font-semibold text-xs sm:text-sm shadow-xs cursor-pointer whitespace-nowrap transition"
+					>
+						@NavIcon("map", "w-4 h-4")
+						<span>Check In</span>
+					</button>
+					if data.CanAdmin {
+						<button
+							type="button"
+							@click="showPlaceForm = !showPlaceForm; if (showPlaceForm) showSetup = false"
+							:class="showPlaceForm ? 'bg-brand text-white' : 'bg-cream hover:bg-cream-dark text-ink'"
+							class="inline-flex items-center gap-1.5 px-3.5 h-10 rounded-2xl font-semibold text-xs sm:text-sm cursor-pointer whitespace-nowrap transition"
+						>
+							@NavIcon("plus", "w-4 h-4")
+							<span>Add Place</span>
+						</button>
+						<button
+							type="button"
+							@click="showSetup = !showSetup; if (showSetup) showPlaceForm = false"
+							:class="showSetup ? 'bg-brand text-white' : 'bg-cream hover:bg-cream-dark text-ink'"
+							class="inline-flex items-center gap-1.5 px-3.5 h-10 rounded-2xl font-semibold text-xs sm:text-sm cursor-pointer whitespace-nowrap transition"
+						>
+							@NavIcon("bus", "w-4 h-4")
+							<span>Phone &amp; Bus Setup</span>
+						</button>
+					}
+				</div>
+			</div>
+
+			if data.CanAdmin {
+				<!-- Add Saved Place (Geofence) Drawer -->
+				<div x-show="showPlaceForm" x-cloak class="bg-surface rounded-3xl border border-stone-200/75 p-5 card-soft space-y-3">
+					<div class="flex items-center justify-between gap-2 flex-wrap">
+						<div>
+							<h3 class="font-bold text-ink text-base">Add Saved Place (Geofence)</h3>
+							<p class="text-xs text-ink-muted">FamFrame automatically labels members as &quot;At Home&quot;, &quot;At School&quot;, or &quot;At Work&quot; when inside the radius.</p>
+						</div>
+						<button
+							type="button"
+							@click="useGpsForPlace()"
+							class="px-3 py-1.5 rounded-xl bg-cream hover:bg-cream-dark text-xs font-semibold text-ink cursor-pointer"
+						>
+							<span x-text="placeGpsBusy ? 'Locating...' : '📍 Use Current GPS'">📍 Use Current GPS</span>
+						</button>
+					</div>
+					<form method="POST" action="/map/places" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+						<div class="lg:col-span-3">
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Place Name</label>
+							<input name="name" required placeholder="Home, Elementary School, Work..." class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+						</div>
+						<div class="lg:col-span-4">
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Address or &quot;lat, lon&quot;</label>
+							<input name="address" :required="!placeLat" placeholder="123 Main St, City or 28.538, -81.379" class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+							<input type="hidden" name="lat" :value="placeLat"/>
+							<input type="hidden" name="lon" :value="placeLon"/>
+						</div>
+						<div class="lg:col-span-2">
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Radius</label>
+							<select name="radius_m" class="w-full h-11 px-3 rounded-2xl border border-stone-200 bg-cream/60 text-sm">
+								<option value="100">100m (House)</option>
+								<option value="150" selected>150m (Default)</option>
+								<option value="300">300m (School)</option>
+								<option value="500">500m (Campus)</option>
+							</select>
+						</div>
+						<div class="lg:col-span-1">
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Icon</label>
+							@EmojiPicker("icon", "🏠", []string{"🏠", "🏫", "💼", "⚽", "🏊", "🏡", "🏥", "⛪", "🛒", "📍", "🎵", "🌳"})
+						</div>
+						<div class="sm:col-span-2 lg:col-span-2">
+							<button type="submit" class="w-full h-11 px-4 rounded-2xl bg-sage hover:opacity-90 text-white font-semibold text-sm cursor-pointer whitespace-nowrap transition">Save Place</button>
+						</div>
+					</form>
+					<div x-show="placeLat" x-cloak class="text-xs font-semibold text-sage">
+						GPS captured: <span x-text="placeLat + ', ' + placeLon"></span>
+					</div>
+				</div>
+
+				<!-- Phone Location & Where'sTheBus Setup Drawer -->
+				<div x-show="showSetup" x-cloak class="bg-surface rounded-3xl border border-stone-200/75 p-5 sm:p-6 card-soft space-y-5">
+					<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+						<div class="inline-flex bg-cream p-1 rounded-2xl self-start">
+							<button
+								type="button"
+								@click="setupTab = 'bus'"
+								:class="setupTab === 'bus' ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted hover:text-ink'"
+								class="px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer"
+							>
+								🚌 Where&apos;sTheBus Bridge
+							</button>
+							<button
+								type="button"
+								@click="setupTab = 'phones'"
+								:class="setupTab === 'phones' ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted hover:text-ink'"
+								class="px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer"
+							>
+								📱 Family Phones (OwnTracks)
+							</button>
+						</div>
+						<button type="button" @click="showSetup = false" class="text-xs font-semibold text-ink-muted hover:text-ink cursor-pointer self-end sm:self-center">✕ Close Setup</button>
+					</div>
+
+					<!-- Tab 1: Where'sTheBus Android Notification Bridge -->
+					<div x-show="setupTab === 'bus'" class="space-y-5">
+						<div class="p-4 rounded-2xl bg-cream/70 border border-stone-200/60 space-y-3">
+							<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+								<div>
+									<div class="font-bold text-sm text-ink">Household Bus Webhook URL</div>
+									<p class="text-xs text-ink-muted">Forward Android notifications from <strong>Where&apos;s The Bus</strong> (via MacroDroid or Tasker) to this private URL.</p>
+								</div>
+								<div class="flex items-center gap-2 shrink-0">
+									<button
+										type="button"
+										@click={ "copyText('bus-url', " + jsQuote(data.BaseURL+"/api/bus/webhook/"+data.BusWebhookToken) + ")" }
+										class="px-3 py-1.5 rounded-xl bg-sage text-white text-xs font-semibold cursor-pointer hover:opacity-90"
+									>
+										<span x-text="copiedKey === 'bus-url' ? 'Copied ✓' : 'Copy URL'">Copy URL</span>
+									</button>
+									<form method="POST" action="/map/bus/rotate-token">
+										<button
+											type="submit"
+											data-confirm-title="Rotate Bus Webhook URL?"
+											data-confirm="Generate a new webhook URL? You will need to update it in MacroDroid or Tasker."
+											data-confirm-btn="Rotate"
+											class="px-3 py-1.5 rounded-xl bg-surface border border-stone-200 text-xs font-semibold text-ink-muted hover:text-ink cursor-pointer"
+										>
+											Rotate
+										</button>
+									</form>
+								</div>
+							</div>
+							<code class="block w-full px-3.5 py-2.5 rounded-xl bg-surface border border-stone-200/80 text-xs font-mono text-ink break-all select-all">{ data.BaseURL }/api/bus/webhook/{ data.BusWebhookToken }</code>
+
+							<details class="text-xs text-ink-muted pt-1">
+								<summary class="font-semibold text-ink cursor-pointer select-none">3-Step Android Setup (MacroDroid or Tasker)</summary>
+								<ol class="mt-2 space-y-1.5 list-decimal list-inside leading-relaxed">
+									<li>Install free <strong>MacroDroid</strong> (or <strong>Tasker</strong>) on your Android phone and grant Notification Access.</li>
+									<li><strong>Trigger:</strong> Notification → Notification Received → Select App: <em>Where&apos;s The Bus</em> (or SMS from your district bus number).</li>
+									<li><strong>Action:</strong> Web Interactions → <strong>HTTP Request (POST)</strong> to the URL above, Content-Type <code class="px-1 py-0.5 rounded bg-surface">application/json</code>, Body: <code class="px-1 py-0.5 rounded bg-surface select-all">&#123;&quot;title&quot;:&quot;[not_title]&quot;,&quot;body&quot;:&quot;[not_text]&quot;&#125;</code></li>
+								</ol>
+							</details>
+						</div>
+
+						<!-- Kid Bus Aliases -->
+						<div class="space-y-2.5">
+							<div>
+								<div class="font-bold text-sm text-ink">Kid Name &amp; Bus Number Matching</div>
+								<p class="text-xs text-ink-muted">FamFrame automatically matches each member&apos;s name. Add optional bus numbers or nicknames (comma-separated, e.g. <code class="px-1 rounded bg-cream">Bus 14, Georgie</code>).</p>
+							</div>
+							<div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+								for _, m := range data.Members {
+									<form method="POST" action={ templ.SafeURL("/map/members/" + m.MemberID + "/bus-aliases") } class="flex items-center gap-2 p-2.5 rounded-2xl bg-cream/60 border border-stone-200/60">
+										<span class="text-lg shrink-0">{ m.MemberEmoji }</span>
+										<span class="font-bold text-xs text-ink w-16 truncate shrink-0">{ m.MemberName }</span>
+										<input
+											name="bus_aliases"
+											value={ m.BusAliases }
+											placeholder="e.g. Bus 14, nickname"
+											class="flex-1 min-w-0 h-9 px-3 rounded-xl border border-stone-200 bg-surface text-xs"
+										/>
+										<button type="submit" class="h-9 px-3 rounded-xl bg-cream-dark hover:bg-stone-200 text-xs font-semibold text-ink cursor-pointer shrink-0">Save</button>
+									</form>
+								}
+							</div>
+						</div>
+
+						<!-- Simulate / Test Bus Alert -->
+						<form method="POST" action="/map/bus/test" class="p-4 rounded-2xl bg-cream/70 border border-stone-200/60 space-y-2.5">
+							<div class="font-bold text-sm text-ink">Test Bus Alert Parser</div>
+							<div class="flex flex-col sm:flex-row gap-2.5">
+								<input
+									name="body"
+									required
+									placeholder="e.g. Leo got on the bus at 7:42 AM"
+									class="flex-1 h-11 px-3.5 rounded-2xl border border-stone-200 bg-surface text-sm"
+								/>
+								<button type="submit" class="h-11 px-5 rounded-2xl bg-brand hover:bg-brand-dark text-white font-semibold text-sm cursor-pointer whitespace-nowrap transition">Send Test Alert</button>
+							</div>
+						</form>
+					</div>
+
+					<!-- Tab 2: OwnTracks / Phone Location Endpoints -->
+					<div x-show="setupTab === 'phones'" x-cloak class="space-y-4">
+						<div class="text-xs text-ink-muted leading-relaxed">
+							Install free open-source <strong>OwnTracks</strong> (Android / iOS), go to <strong>Preferences → Connection → Mode: HTTP</strong>, and paste (or scan the QR for) each family member&apos;s private URL below. Also accepts standard JSON <code class="px-1 rounded bg-cream">&#123;&quot;lat&quot;, &quot;lon&quot;, &quot;battery&quot;&#125;</code> webhooks at <code class="px-1 rounded bg-cream">/api/location/report/&lt;token&gt;</code>.
+						</div>
+						<div class="divide-y divide-stone-100">
+							for _, m := range data.Members {
+								<div class="py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+									<div class="flex items-center gap-2.5 min-w-0">
+										<span class="w-9 h-9 rounded-xl flex items-center justify-center text-lg bg-cream shrink-0" style={ "border: 2px solid " + m.MemberColor }>{ m.MemberEmoji }</span>
+										<div class="min-w-0">
+											<div class="font-bold text-sm text-ink">{ m.MemberName }</div>
+											<code class="text-[11px] font-mono text-ink-muted block truncate max-w-md">{ data.BaseURL }/api/location/owntracks/{ m.LocationToken }</code>
+										</div>
+									</div>
+									<div class="flex items-center gap-2 shrink-0 flex-wrap">
+										<button
+											type="button"
+											@click={ "copyText(" + jsQuote("ot-"+m.MemberID) + ", " + jsQuote(data.BaseURL+"/api/location/owntracks/"+m.LocationToken) + ")" }
+											class="px-3 py-1.5 rounded-xl bg-sage text-white text-xs font-semibold cursor-pointer hover:opacity-90"
+										>
+											<span x-text={ "copiedKey === " + jsQuote("ot-"+m.MemberID) + " ? 'Copied ✓' : 'Copy OwnTracks URL'" }>Copy OwnTracks URL</span>
+										</button>
+										<button
+											type="button"
+											@click={ "qrMemberId = (qrMemberId === " + jsQuote(m.MemberID) + " ? '' : " + jsQuote(m.MemberID) + ")" }
+											class="px-3 py-1.5 rounded-xl bg-cream hover:bg-cream-dark text-xs font-semibold text-ink cursor-pointer"
+										>
+											QR Code
+										</button>
+										<form method="POST" action={ templ.SafeURL("/map/members/" + m.MemberID + "/rotate-token") }>
+											<button
+												type="submit"
+												data-confirm-title="Rotate Location URL?"
+												data-confirm="Generate a new OwnTracks URL for this person? Their phone will need the new URL."
+												data-confirm-btn="Rotate"
+												class="px-3 py-1.5 rounded-xl bg-surface border border-stone-200 text-xs font-semibold text-ink-muted hover:text-ink cursor-pointer"
+											>
+												Rotate
+											</button>
+										</form>
+									</div>
+								</div>
+								<div x-show={ "qrMemberId === " + jsQuote(m.MemberID) } x-cloak class="py-3 flex items-center gap-4 bg-cream/50 px-4 rounded-2xl mb-2">
+									<div class="p-2 rounded-xl border border-stone-200 shrink-0" style="background-color:#FFFFFF">
+										<img src={ "/map/members/" + m.MemberID + "/qr" } alt="OwnTracks URL QR" class="w-32 h-32 block"/>
+									</div>
+									<div class="text-xs text-ink-muted space-y-1">
+										<div class="font-bold text-ink text-sm">Scan on { m.MemberName }&apos;s Phone</div>
+										<p>Contains the OwnTracks HTTP endpoint URL. Copy and paste into OwnTracks → Connection → Host URL.</p>
+									</div>
+								</div>
+							}
+						</div>
+					</div>
+				</div>
+			}
+
+			<!-- Live Interactive Map + Status Panels -->
+			<div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+				<!-- Left: Interactive Leaflet Map (stays mounted across SSE updates!) -->
+				<div class="lg:col-span-8 bg-surface rounded-3xl border border-stone-200/75 card-soft overflow-hidden">
+					<div id="famframe-leaflet-map" class="w-full h-[360px] sm:h-[460px] bg-cream"></div>
+				</div>
+
+				<!-- Right: Live SSE-refreshed Family Status + Saved Places + School Bus Feed -->
+				<div class="lg:col-span-4 space-y-4">
+					@MapStatusPanels(data)
+				</div>
+			</div>
+
+			<!-- Browser 1-Tap Check-In Modal -->
+			<div
+				x-show="showCheckIn"
+				x-cloak
+				class="fixed inset-0 z-40 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+				@click.self="showCheckIn = false"
+			>
+				<div class="bg-surface rounded-3xl shadow-2xl border border-stone-200/80 w-full max-w-sm p-6 space-y-4">
+					<div class="flex items-center justify-between">
+						<h3 class="text-lg font-bold text-ink">Share Current Location</h3>
+						<button type="button" @click="showCheckIn = false" class="w-9 h-9 rounded-xl bg-cream hover:bg-cream-dark font-bold text-ink-muted cursor-pointer">✕</button>
+					</div>
+					<p class="text-xs text-ink-muted">Uses this device&apos;s GPS once to drop your pin on the family map right now.</p>
+					<div x-show="checkInErr" x-cloak class="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold" x-text="checkInErr"></div>
+					<form method="POST" action="/map/checkin" x-ref="checkInForm" class="space-y-4">
+						<input type="hidden" name="lat" x-ref="ciLat"/>
+						<input type="hidden" name="lon" x-ref="ciLon"/>
+						<input type="hidden" name="accuracy" x-ref="ciAcc"/>
+						<div>
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Who is checking in?</label>
+							<select name="member_id" class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm font-medium">
+								for _, m := range data.Members {
+									<option value={ m.MemberID }>{ m.MemberEmoji } { m.MemberName }</option>
+								}
+							</select>
+						</div>
+						<div class="flex justify-end gap-2 pt-1">
+							<button type="button" @click="showCheckIn = false" class="px-4 py-2.5 rounded-2xl bg-cream hover:bg-cream-dark text-ink-muted font-semibold text-sm cursor-pointer">Cancel</button>
+							<button
+								type="button"
+								@click="submitBrowserCheckIn()"
+								:disabled="checkInBusy"
+								class="px-5 py-2.5 rounded-2xl bg-sage hover:opacity-90 text-white font-semibold text-sm cursor-pointer disabled:opacity-60"
+							>
+								<span x-text="checkInBusy ? 'Getting GPS...' : 'Share Location'">Share Location</span>
+							</button>
+						</div>
+					</form>
+				</div>
+			</div>
+		</div>
+	}
+}
+
+templ MapStatusPanels(data MapData) {
+	<div
+		id="map-status-panels"
+		data-map={ mapPayloadJSON(data) }
+		hx-get="/map?partial=1"
+		hx-trigger="ff:location from:body, ff:bus from:body"
+		hx-swap="outerHTML"
+		class="space-y-4"
+	>
+
+		<!-- School Bus Feed Card -->
+		<section class="bg-surface rounded-3xl border border-stone-200/75 p-4 sm:p-5 card-soft space-y-3">
+			<div class="flex items-center justify-between gap-2">
+				<h2 class="font-bold text-ink text-base flex items-center gap-2">
+					<span>🚌</span>
+					<span>School Bus Updates</span>
+				</h2>
+				if data.CanAdmin && len(data.BusEvents) > 0 {
+					<form method="POST" action="/map/bus/clear">
+						<button
+							type="submit"
+							data-confirm-title="Clear Bus Updates?"
+							data-confirm="Clear all recent school bus alerts from the board?"
+							data-confirm-btn="Clear"
+							class="text-xs font-semibold text-ink-muted hover:text-rose-600 cursor-pointer"
+						>
+							Clear
+						</button>
+					</form>
+				}
+			</div>
+
+			if len(data.BusEvents) == 0 {
+				<div class="p-3.5 rounded-2xl bg-cream/65 border border-stone-200/60 text-xs text-ink-muted leading-relaxed">
+					No school bus notifications in the last 24 hours.
+					if data.CanAdmin {
+						<span> Open <strong>Phone &amp; Bus Setup</strong> above to link Where&apos;sTheBus or send a test alert.</span>
+					}
+				</div>
+			} else {
+				<div class="space-y-2 max-h-64 overflow-y-auto pr-0.5">
+					for _, ev := range data.BusEvents {
+						<div class="p-3 rounded-2xl bg-cream/70 border border-stone-200/60 space-y-1">
+							<div class="flex items-center justify-between gap-2">
+								<div class="flex items-center gap-1.5 min-w-0 flex-wrap">
+									<span class="font-bold text-xs text-ink">
+										if ev.MemberName != "" {
+											{ ev.MemberEmoji } { ev.MemberName }
+										} else {
+											🚌 School Bus
+										}
+									</span>
+									if ev.BusLabel != "" {
+										<span class="px-1.5 py-0.5 rounded-md bg-surface border border-stone-200 text-[10px] font-bold text-ink-muted">{ ev.BusLabel }</span>
+									}
+									<span class={ "px-2 py-0.5 rounded-lg text-[10px] font-bold uppercase", busStatusBadgeClass(ev.Status) }>
+										{ busStatusLabel(ev.Status) }
+									</span>
+								</div>
+								<div class="flex items-center gap-1 shrink-0">
+									<span class="text-[11px] font-semibold text-ink-muted">{ ev.ReceivedAt.In(data.Loc).Format("3:04 PM") }</span>
+									if data.CanAdmin {
+										<form method="POST" action={ templ.SafeURL("/map/bus/" + ev.ID + "/delete") }>
+											<button type="submit" class="w-6 h-6 rounded-lg text-stone-300 hover:text-rose-600 flex items-center justify-center cursor-pointer" title="Dismiss">✕</button>
+										</form>
+									}
+								</div>
+							</div>
+							<p class="text-xs text-ink-muted leading-snug">{ ev.RawMessage }</p>
+						</div>
+					}
+				</div>
+			}
+		</section>
+
+		<!-- Family Location Cards -->
+		<section class="bg-surface rounded-3xl border border-stone-200/75 p-4 sm:p-5 card-soft space-y-3">
+			<h2 class="font-bold text-ink text-base">Family Locations</h2>
+			<div class="space-y-2.5">
+				for _, m := range data.Members {
+					<div class="p-3 rounded-2xl bg-cream/65 border border-stone-200/60 flex items-center justify-between gap-2.5">
+						<div class="flex items-center gap-2.5 min-w-0">
+							<span class="w-10 h-10 rounded-2xl flex items-center justify-center text-xl bg-white shadow-xs shrink-0" style={ "border: 2px solid " + m.MemberColor }>
+								{ m.MemberEmoji }
+							</span>
+							<div class="min-w-0">
+								<div class="font-bold text-sm text-ink truncate">{ m.MemberName }</div>
+								if m.HasLocation {
+									<div class="text-xs font-semibold text-ink-muted truncate">
+										if m.PlaceName != "" {
+											<span class="text-sage">{ m.PlaceIcon } At { m.PlaceName }</span>
+										} else {
+											<span>📍 On the move</span>
+										}
+										<span> · { location.RelativeTime(m.UpdatedAt, data.Now) }</span>
+									</div>
+								} else {
+									<div class="text-xs text-stone-400">No location reported yet</div>
+								}
+							</div>
+						</div>
+						if m.HasLocation {
+							<div class="flex flex-col items-end gap-1 shrink-0">
+								if m.Battery >= 0 {
+									<span class="px-2 py-0.5 rounded-lg bg-surface border border-stone-200/80 text-[10px] font-bold text-ink-muted">🔋 { formatInt(m.Battery) }%</span>
+								}
+								<a
+									href={ templ.SafeURL(googleMapsURL(m.Lat, m.Lon)) }
+									target="_blank"
+									rel="noopener"
+									class="text-[11px] font-bold text-brand hover:underline whitespace-nowrap"
+								>
+									Maps ↗
+								</a>
+							</div>
+						}
+					</div>
+				}
+			</div>
+		</section>
+
+		<!-- Saved Places Chips -->
+		if len(data.Places) > 0 {
+			<section class="bg-surface rounded-3xl border border-stone-200/75 p-4 sm:p-5 card-soft space-y-2.5">
+				<h2 class="font-bold text-ink text-sm">Saved Places</h2>
+				<div class="flex flex-wrap gap-2">
+					for _, pl := range data.Places {
+						<div class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cream/75 border border-stone-200/70 text-xs font-semibold text-ink">
+							<span>{ pl.Icon }</span>
+							<span>{ pl.Name }</span>
+							<span class="text-[10px] text-ink-muted">{ formatInt(pl.RadiusM) }m</span>
+							if data.CanAdmin {
+								<form method="POST" action={ templ.SafeURL("/map/places/" + pl.ID + "/delete") } class="inline">
+									<button
+										type="submit"
+										data-confirm-title="Remove Saved Place?"
+										data-confirm="Remove this geofence place from your family map?"
+										data-confirm-btn="Remove"
+										class="ml-0.5 text-stone-400 hover:text-rose-600 cursor-pointer font-bold"
+										title="Remove place"
+									>
+										✕
+									</button>
+								</form>
+							}
+						</div>
+					}
+				</div>
+			</section>
+		}
+	</div>
+}

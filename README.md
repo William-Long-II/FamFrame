@@ -9,11 +9,12 @@ Designed to run on a single Docker host and work seamlessly on wall-mounted touc
 ## Features
 
 - **Unified Family Calendar** — Day, Week, Month, and Agenda views with color-coded member filter pills, recurring local events (`RRULE`), **two-way Google Calendar sync**, **two-way Microsoft Outlook (Graph) sync** (with post-login calendar picker & sub-calendar support), and **`.ics` feed subscriptions** (Apple iCloud, school calendars, sports schedules).
-- **Chore Chart & Star Rewards** — Side-by-side member columns with live progress bars, daily/weekday/weekend/one-off schedules, animated tap-to-complete stars, and a parent-managed **Reward Store** with star redemption history.
-- **Weekly Meal Planner & Recipes** — 7-day Breakfast, Lunch, Dinner, and Snack board with saved family recipes and 1-tap **"Add Ingredients to Grocery List"**.
-- **Multi-Store Shared Lists & Shopping Trips** — Grocery, Store-specific (*Costco*, *Target*, *Aldi*, etc.), Family To-Do, Packing, and custom lists synced live via Server-Sent Events (SSE), with **Complete Shopping Trip**, **Past Trips** history, **1-tap Frequent Staples**, and **Copy List**.
+- **Chore Chart & Customizable Reward Store** — Side-by-side member columns with live progress bars, daily/weekday/weekend/specific-days/one-off schedules, custom reward currency (`★ Stars`, `🪙 Coins`, `💎 Gems`, `🏆 Points`), manual parent bonus/deduction adjustments, and **quantity & reset-window limits** (*daily, weekly, monthly, one-time*, household-shared or per-person).
+- **Weekly Meal Planner & Recipes** — 7-day Breakfast, Lunch, Dinner, and Snack board with editable saved family recipes and 1-tap **"Send to Grocery List"** that automatically parses and merges ingredient quantities (e.g., `2 lbs` + `1 lb` → `3 lbs`).
+- **Multi-Store Shared Lists & Shopping Trips** — Grocery, Store-specific (*Costco*, *Target*, *Aldi*, etc.), Family To-Do, Packing, and custom lists synced live via Server-Sent Events (SSE), with item **quantities & `−/+` steppers**, **Complete Shopping Trip**, **Past Trips** history, **1-tap Frequent Staples**, and **Copy List**.
+- **Open Family Map & Live School Bus Tracker** — Self-hosted Leaflet + OpenStreetMap map with **OwnTracks** (Android/iOS) and generic JSON webhook location sharing, auto-geofenced **Saved Places** (*Home, School, Work*), 1-tap browser check-in, and an Android notification webhook bridge for **Where'sTheBus** (via MacroDroid or Tasker) with a live Wall Display Bus Alert Banner.
 - **Ambient Photo Frame Screensaver** — Multi-photo upload with pure-Go automatic resizing & thumbnails, album controls, idle-triggered Ken Burns slideshow with **Clock + Local Weather (Open-Meteo, no API key required) + "Up Next" Event** overlay, and **Night Auto-Dim** sleep hours.
-- **Wall Kiosk Mode & Parent PIN** — Pair wall displays in seconds by scanning a **server-generated QR code** (with 6-digit fallback code & direct link), Screen Wake Lock, optional 4–8 digit Parent PIN protection on Settings, and per-device **Light / Dark Mode**.
+- **Wall Kiosk Mode, Kid Accounts & Personalization** — Pair wall displays via **QR code**, optional 4–8 digit Parent PIN protection, role-separated **Parent vs. Member/Kid** logins, 5 household accent themes (*Terracotta, Sage, Ocean, Plum, Amber*), 12h/24h clock toggle, and per-device **Light / Dark Mode**.
 
 ---
 
@@ -22,7 +23,7 @@ Designed to run on a single Docker host and work seamlessly on wall-mounted touc
 | Component | Technology |
 | :--- | :--- |
 | Backend | Go 1.24+ (`net/http` stdlib router, background sync goroutines, SSE broker) |
-| Templates & UI | `templ` + HTMX + Alpine.js (vendored locally) + Tailwind CSS v4 |
+| Templates & UI | `templ` + HTMX + Alpine.js + Leaflet (all vendored locally) + Tailwind CSS v4 |
 | Database | PostgreSQL 16 (`pgx/v5`, embedded SQL auto-migrations on startup) |
 | Security | Argon2id password/PIN hashing, AES-256-GCM encryption at rest for OAuth tokens, `HttpOnly` cookies |
 | Weather | Open-Meteo (zero API key required, server-side 15-minute cache) |

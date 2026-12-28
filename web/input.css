@@ -326,3 +326,28 @@ html.dark .card-soft {
 [x-cloak] {
   display: none !important;
 }
+
+/* Leaflet map polish & dark mode tile inversion (keeps avatar pins crisp) */
+.leaflet-container {
+  font-family: var(--font-sans) !important;
+  z-index: 1;
+}
+html.dark .leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(90%);
+}
+html.dark .leaflet-control-attribution {
+  background: rgba(24, 29, 39, 0.85) !important;
+  color: #9CA3AF !important;
+}
+html.dark .leaflet-control-attribution a {
+  color: #E5E7EB !important;
+}
+html.dark .leaflet-popup-content-wrapper,
+html.dark .leaflet-popup-tip {
+  background: #181D27 !important;
+  color: #F4F1EC !important;
+}
+.ff-map-pin {
+  background: transparent;
+  border: none;
+}
