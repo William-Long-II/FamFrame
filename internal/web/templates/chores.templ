@@ -1,0 +1,378 @@
+package templates
+
+import (
+	"famframe/internal/chores"
+	"famframe/internal/members"
+	"time"
+)
+
+type MemberChoreColumn struct {
+	Member    members.Member
+	Chores    []chores.Chore
+	DoneCount int
+}
+
+type ChoresData struct {
+	Shell       ShellProps
+	Tab         string // "board" or "rewards"
+	Date        time.Time
+	DateKey     string
+	PrevDate    string
+	NextDate    string
+	TodayDate   string
+	Columns     []MemberChoreColumn
+	Members     []members.Member
+	Rewards     []chores.Reward
+	Redemptions []chores.Redemption
+	CanAdmin    bool
+}
+
+templ ChoresPage(data ChoresData) {
+	@AppShell(data.Shell) {
+		<div
+			id="chores-board"
+			hx-get={ "/chores?date=" + data.DateKey + "&tab=" + data.Tab + "&partial=1" }
+			hx-trigger="ff:chores from:body"
+			hx-swap="outerHTML"
+		>
+			@ChoresBoard(data)
+		</div>
+	}
+}
+
+templ ChoresBoard(data ChoresData) {
+	<div
+		id="chores-board"
+		hx-get={ "/chores?date=" + data.DateKey + "&tab=" + data.Tab + "&partial=1" }
+		hx-trigger="ff:chores from:body"
+		hx-swap="outerHTML"
+		class="space-y-4"
+		x-data="{ showChoreForm: false, showRewardForm: false }"
+		@keydown.escape.window="showChoreForm = false; showRewardForm = false"
+	>
+		<!-- Toolbar -->
+		<div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-surface p-3.5 sm:p-4 rounded-3xl border border-stone-200/75 card-soft">
+			<div class="inline-flex bg-cream p-1 rounded-2xl self-start">
+				<a
+					href={ templ.SafeURL("/chores?tab=board&date=" + data.DateKey) }
+					class={ "px-4 py-2 rounded-xl text-sm font-semibold transition whitespace-nowrap",
+						templ.KV("bg-surface text-ink shadow-xs", data.Tab != "rewards"),
+						templ.KV("text-ink-muted hover:text-ink", data.Tab == "rewards") }
+				>
+					✨ Daily Chores
+				</a>
+				<a
+					href={ templ.SafeURL("/chores?tab=rewards&date=" + data.DateKey) }
+					class={ "px-4 py-2 rounded-xl text-sm font-semibold transition whitespace-nowrap",
+						templ.KV("bg-surface text-ink shadow-xs", data.Tab == "rewards"),
+						templ.KV("text-ink-muted hover:text-ink", data.Tab != "rewards") }
+				>
+					🎁 Reward Store
+				</a>
+			</div>
+
+			<div class="flex items-center justify-between sm:justify-end gap-2">
+				if data.Tab != "rewards" {
+					<div class="flex items-center gap-1.5">
+						<a href={ templ.SafeURL("/chores?tab=board&date=" + data.PrevDate) } class="w-9 h-9 rounded-xl bg-cream hover:bg-cream-dark flex items-center justify-center text-ink shrink-0" aria-label="Previous day">
+							@NavIcon("chevron-left", "w-4 h-4")
+						</a>
+						<a href={ templ.SafeURL("/chores?tab=board&date=" + data.TodayDate) } class="px-3 h-9 rounded-xl bg-cream hover:bg-cream-dark flex items-center justify-center text-xs sm:text-sm font-semibold whitespace-nowrap">
+							{ data.Date.Format("Mon, Jan 2") }
+						</a>
+						<a href={ templ.SafeURL("/chores?tab=board&date=" + data.NextDate) } class="w-9 h-9 rounded-xl bg-cream hover:bg-cream-dark flex items-center justify-center text-ink shrink-0" aria-label="Next day">
+							@NavIcon("chevron-right", "w-4 h-4")
+						</a>
+					</div>
+					<button
+						type="button"
+						@click="showChoreForm = !showChoreForm"
+						:class="showChoreForm ? 'bg-cream text-ink hover:bg-cream-dark' : 'bg-brand hover:bg-brand-dark text-white'"
+						class="inline-flex items-center gap-1.5 px-3.5 sm:px-4 h-9 sm:h-10 rounded-2xl font-semibold text-xs sm:text-sm shadow-xs cursor-pointer whitespace-nowrap transition"
+					>
+						<span x-show="!showChoreForm" class="inline-flex items-center gap-1.5">@NavIcon("plus", "w-4 h-4") <span>Add Chore</span></span>
+						<span x-show="showChoreForm" x-cloak>✕ Close</span>
+					</button>
+				} else {
+					<button
+						type="button"
+						@click="showRewardForm = !showRewardForm"
+						:class="showRewardForm ? 'bg-cream text-ink hover:bg-cream-dark' : 'bg-brand hover:bg-brand-dark text-white'"
+						class="inline-flex items-center gap-1.5 px-4 h-9 sm:h-10 rounded-2xl font-semibold text-sm shadow-xs cursor-pointer whitespace-nowrap transition"
+					>
+						<span x-show="!showRewardForm" class="inline-flex items-center gap-1.5">@NavIcon("plus", "w-4 h-4") <span>Add Reward</span></span>
+						<span x-show="showRewardForm" x-cloak>✕ Close</span>
+					</button>
+				}
+			</div>
+		</div>
+
+		<!-- Add Chore Drawer -->
+		<div x-show="showChoreForm" x-cloak class="bg-surface rounded-3xl border border-stone-200/75 p-5 card-soft">
+			<h3 class="text-base font-bold text-ink mb-3">Create a Chore</h3>
+			<form method="POST" action="/chores" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+				<input type="hidden" name="date" value={ data.DateKey }/>
+				<div class="sm:col-span-2 lg:col-span-4">
+					<label class="block text-xs font-semibold text-ink-muted mb-1.5">Chore Title</label>
+					<input name="title" required placeholder="Make bed, Feed dog, Practice piano..." class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+				</div>
+				<div class="lg:col-span-2">
+					<label class="block text-xs font-semibold text-ink-muted mb-1.5">Member</label>
+					<select name="member_id" required class="w-full h-11 px-3 rounded-2xl border border-stone-200 bg-cream/60 text-sm">
+						for _, m := range data.Members {
+							<option value={ m.ID }>{ m.AvatarEmoji } { m.Name }</option>
+						}
+					</select>
+				</div>
+				<div class="lg:col-span-2">
+					<label class="block text-xs font-semibold text-ink-muted mb-1.5">Time of Day</label>
+					<select name="time_of_day" class="w-full h-11 px-3 rounded-2xl border border-stone-200 bg-cream/60 text-sm">
+						<option value="morning">Morning</option>
+						<option value="afternoon">Afternoon</option>
+						<option value="evening">Evening</option>
+						<option value="anytime" selected>Anytime</option>
+					</select>
+				</div>
+				<div class="lg:col-span-2">
+					<label class="block text-xs font-semibold text-ink-muted mb-1.5">Schedule</label>
+					<select name="recurrence" class="w-full h-11 px-3 rounded-2xl border border-stone-200 bg-cream/60 text-sm">
+						<option value="daily">Daily</option>
+						<option value="weekdays">Weekdays</option>
+						<option value="weekends">Weekends</option>
+						<option value="once">Today Only</option>
+					</select>
+				</div>
+				<div class="sm:col-span-2 lg:col-span-2 flex gap-2 items-end">
+					<div class="w-16 shrink-0">
+						<label class="block text-xs font-semibold text-ink-muted mb-1.5">★ Stars</label>
+						<input name="stars" type="number" min="0" max="50" value="1" class="w-full h-11 px-2 rounded-2xl border border-stone-200 bg-cream/60 text-center font-bold text-sm"/>
+					</div>
+					<div class="w-14 shrink-0">
+						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Icon</label>
+						@EmojiPicker("icon", "✨", []string{"✨", "🛏️", "🐶", "🦷", "📚", "🧹", "🍽️", "🧺", "🎹", "🚿", "🗑️", "🪴"})
+					</div>
+					<button type="submit" class="flex-1 h-11 px-4 rounded-2xl bg-sage text-white font-semibold text-sm cursor-pointer hover:opacity-90 whitespace-nowrap transition">Save</button>
+				</div>
+			</form>
+		</div>
+
+		<!-- Add Reward Drawer -->
+		<div x-show="showRewardForm" x-cloak class="bg-surface rounded-3xl border border-stone-200/75 p-5 card-soft">
+			<h3 class="text-base font-bold text-ink mb-3">Add Reward to Store</h3>
+			<form method="POST" action="/chores/rewards" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+				<div class="sm:col-span-2 lg:col-span-4">
+					<label class="block text-xs font-semibold text-ink-muted mb-1.5">Reward Title</label>
+					<input name="title" required placeholder="30 min extra screen time, Pick Friday dinner..." class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+				</div>
+				<div class="sm:col-span-2 lg:col-span-4">
+					<label class="block text-xs font-semibold text-ink-muted mb-1.5">Description</label>
+					<input name="description" placeholder="Optional details" class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+				</div>
+				<div class="lg:col-span-2 flex gap-2 items-end">
+					<div class="w-14 shrink-0">
+						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Icon</label>
+						@EmojiPicker("icon", "🎁", []string{"🎁", "🎮", "🍦", "🍕", "🎬", "🎨", "🚲", "🏊", "🍿", "⭐", "🎟️", "🧸"})
+					</div>
+					<div class="flex-1">
+						<label class="block text-xs font-semibold text-ink-muted mb-1.5">★ Cost</label>
+						<input name="star_cost" type="number" min="1" value="10" class="w-full h-11 px-2.5 rounded-2xl border border-stone-200 bg-cream/60 font-bold text-sm text-center"/>
+					</div>
+				</div>
+				<div class="lg:col-span-2">
+					<button type="submit" class="w-full h-11 px-4 rounded-2xl bg-sage text-white font-semibold text-sm cursor-pointer hover:opacity-90 whitespace-nowrap transition">Add Reward</button>
+				</div>
+			</form>
+		</div>
+
+		if data.Tab == "rewards" {
+			@rewardsStoreView(data)
+		} else {
+			@choresColumnsView(data)
+		}
+	</div>
+}
+
+templ choresColumnsView(data ChoresData) {
+	<div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+		for _, col := range data.Columns {
+			<div class="bg-surface rounded-3xl border border-stone-200/75 card-soft overflow-hidden flex flex-col">
+				<!-- Member Header with Progress Bar -->
+				<div class="p-4 border-b border-stone-100 space-y-3" style={ "background-color:" + col.Member.Color + "14" }>
+					<div class="flex items-center justify-between gap-2">
+						<div class="flex items-center gap-2.5 min-w-0">
+							<div class="w-11 h-11 rounded-2xl flex items-center justify-center text-2xl shadow-xs bg-white shrink-0">
+								{ col.Member.AvatarEmoji }
+							</div>
+							<div class="min-w-0">
+								<div class="flex items-center gap-1.5">
+									<h2 class="text-base font-bold text-ink truncate">{ col.Member.Name }</h2>
+									if len(col.Chores) > 0 && col.DoneCount == len(col.Chores) {
+										<span class="shrink-0 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">All Done!</span>
+									}
+								</div>
+								<div class="text-xs font-semibold text-ink-muted">
+									{ formatInt(col.DoneCount) } / { formatInt(len(col.Chores)) } done
+								</div>
+							</div>
+						</div>
+						<div class="px-3 py-1.5 rounded-2xl bg-amber-100/90 text-amber-900 font-bold text-sm flex items-center gap-1 shadow-xs whitespace-nowrap">
+							<span>★</span>
+							<span>{ formatInt(col.Member.StarBalance) }</span>
+						</div>
+					</div>
+					if len(col.Chores) > 0 {
+						<div class="w-full h-2 rounded-full bg-white/80 overflow-hidden">
+							<div
+								class="h-full rounded-full transition-all duration-300"
+								style={ "width:" + progressPct(col.DoneCount, len(col.Chores)) + ";background-color:" + col.Member.Color }
+							></div>
+						</div>
+					}
+				</div>
+
+				<!-- Chore Cards -->
+				<div class="p-3.5 space-y-2.5 flex-1">
+					if len(col.Chores) == 0 {
+						<div class="text-center py-6 text-xs text-stone-400">No chores scheduled today</div>
+					}
+					for _, c := range col.Chores {
+						<div class="group flex items-center gap-1.5 min-w-0">
+							<button
+								type="button"
+								hx-post={ "/chores/" + c.ID + "/toggle?date=" + data.DateKey }
+								hx-target="#chores-board"
+								hx-swap="outerHTML"
+								class={ "flex-1 min-w-0 flex items-center justify-between gap-2 p-3 rounded-2xl border text-left transition cursor-pointer active:scale-[0.98]",
+									templ.KV("bg-emerald-50/90 border-emerald-200", c.Completed),
+									templ.KV("bg-cream/70 hover:bg-cream-dark border-stone-200/60", !c.Completed) }
+							>
+								<div class="flex items-center gap-2.5 min-w-0">
+									<div class={ "w-9 h-9 rounded-xl flex items-center justify-center text-lg shrink-0 transition",
+										templ.KV("bg-emerald-500 text-white animate-pop-star", c.Completed),
+										templ.KV("bg-white border border-stone-200", !c.Completed) }>
+										if c.Completed {
+											✓
+										} else {
+											{ c.Icon }
+										}
+									</div>
+									<div class="min-w-0">
+										<div class={ "font-semibold text-sm leading-snug truncate",
+											templ.KV("line-through text-ink-muted", c.Completed),
+											templ.KV("text-ink", !c.Completed) }>
+											{ c.Title }
+										</div>
+										<div class="text-[10px] font-bold uppercase tracking-wider text-ink-muted mt-0.5">{ c.TimeOfDay }</div>
+									</div>
+								</div>
+								if c.Stars > 0 {
+									<span class={ "shrink-0 px-2 py-1 rounded-xl text-xs font-bold whitespace-nowrap",
+										templ.KV("bg-emerald-100 text-emerald-800", c.Completed),
+										templ.KV("bg-amber-100/90 text-amber-900", !c.Completed) }>
+										+{ formatInt(c.Stars) } ★
+									</span>
+								}
+							</button>
+							if data.CanAdmin {
+								<form method="POST" action={ templ.SafeURL("/chores/" + c.ID + "/delete?date=" + data.DateKey) } class="shrink-0">
+									<button
+										type="submit"
+										data-confirm-title="Delete Chore?"
+										data-confirm="Remove this chore from the daily board? Existing stars won't be removed."
+										data-confirm-btn="Delete"
+										class="w-7 h-7 rounded-xl text-stone-300 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center cursor-pointer transition"
+										title="Delete chore"
+									>
+										@NavIcon("trash", "w-4 h-4")
+									</button>
+								</form>
+							}
+						</div>
+					}
+				</div>
+			</div>
+		}
+	</div>
+}
+
+templ rewardsStoreView(data ChoresData) {
+	<div class="space-y-5">
+		<div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+			for _, m := range data.Members {
+				<div class="bg-surface rounded-3xl border border-stone-200/75 card-soft p-4 flex items-center justify-between gap-2">
+					<div class="flex items-center gap-2.5 min-w-0">
+						<span class="text-2xl">{ m.AvatarEmoji }</span>
+						<span class="font-bold text-sm text-ink truncate">{ m.Name }</span>
+					</div>
+					<span class="px-3 py-1 rounded-xl bg-amber-100 text-amber-900 font-bold text-sm whitespace-nowrap">★ { formatInt(m.StarBalance) }</span>
+				</div>
+			}
+		</div>
+
+		<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+			if len(data.Rewards) == 0 {
+				<div class="sm:col-span-2 lg:col-span-3 bg-surface rounded-3xl border border-stone-200/75 card-soft p-10 text-center space-y-2">
+					<div class="text-4xl">🎁</div>
+					<div class="font-bold text-lg text-ink">No rewards in the store yet</div>
+					<p class="text-sm text-ink-muted">Tap "+ Add Reward" to set up star rewards like extra screen time, ice cream trips, or picking movie night.</p>
+				</div>
+			}
+			for _, r := range data.Rewards {
+				<div class="bg-surface rounded-3xl border border-stone-200/75 card-soft p-5 flex flex-col justify-between gap-4">
+					<div class="flex items-start justify-between gap-3">
+						<div class="flex items-center gap-3">
+							<div class="w-12 h-12 rounded-2xl bg-amber-50 flex items-center justify-center text-2xl shrink-0">{ r.Icon }</div>
+							<div>
+								<h3 class="font-bold text-ink text-base">{ r.Title }</h3>
+								if r.Description != "" {
+									<p class="text-xs text-ink-muted mt-0.5">{ r.Description }</p>
+								}
+							</div>
+						</div>
+						<span class="shrink-0 px-3 py-1 rounded-xl bg-amber-100 text-amber-900 font-bold text-sm whitespace-nowrap">★ { formatInt(r.StarCost) }</span>
+					</div>
+
+					<form method="POST" action={ templ.SafeURL("/chores/rewards/" + r.ID + "/redeem") } class="flex items-center gap-2 pt-3 border-t border-stone-100">
+						<select name="member_id" class="flex-1 min-w-0 px-3 py-2 rounded-xl border border-stone-200 bg-cream/60 text-sm font-medium">
+							for _, m := range data.Members {
+								<option value={ m.ID }>{ m.AvatarEmoji } { m.Name } (★ { formatInt(m.StarBalance) })</option>
+							}
+						</select>
+						<button type="submit" class="px-4 py-2 rounded-xl bg-brand hover:bg-brand-dark text-white font-semibold text-sm cursor-pointer whitespace-nowrap">Redeem</button>
+						if data.CanAdmin {
+							<button
+								type="submit"
+								formaction={ "/chores/rewards/" + r.ID + "/delete" }
+								data-confirm-title="Delete Reward?"
+								data-confirm="Remove this reward from the Reward Store?"
+								data-confirm-btn="Delete"
+								class="p-2 rounded-xl text-stone-300 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+								title="Delete reward"
+							>
+								@NavIcon("trash", "w-4 h-4")
+							</button>
+						}
+					</form>
+				</div>
+			}
+		</div>
+
+		if len(data.Redemptions) > 0 {
+			<div class="bg-surface rounded-3xl border border-stone-200/75 card-soft p-5 space-y-3">
+				<h3 class="font-bold text-ink">Recent Reward Redemptions</h3>
+				<div class="divide-y divide-stone-100">
+					for _, red := range data.Redemptions {
+						<div class="py-2.5 flex items-center justify-between text-sm">
+							<div>
+								<span class="font-bold">{ red.MemberEmoji } { red.MemberName }</span>
+								<span class="text-ink-muted"> redeemed </span>
+								<span class="font-semibold text-ink">{ red.RewardTitle }</span>
+							</div>
+							<span class="text-xs font-bold text-amber-800">-{ formatInt(red.StarsSpent) } ★ · { red.RedeemedAt.Format("Jan 2") }</span>
+						</div>
+					}
+				</div>
+			</div>
+		}
+	</div>
+}

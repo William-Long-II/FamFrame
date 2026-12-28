@@ -1,0 +1,16 @@
+# Binaries & build artifacts
+/bin/
+/tmp/
+*.exe
+*.out
+/famframe
+
+# Generated assets
+*_templ.go
+internal/web/static/css/app.css
+
+# Local data & env
+.env
+data/
+node_modules/
+package-lock.json

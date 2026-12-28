@@ -1,0 +1,577 @@
+package templates
+
+import (
+	"famframe/internal/calendar"
+	"famframe/internal/members"
+	"fmt"
+	"time"
+)
+
+type CalendarDayColumn struct {
+	Date    time.Time
+	DateKey string
+	IsToday bool
+	InMonth bool
+	Events  []calendar.Event
+}
+
+type CalendarData struct {
+	Shell        ShellProps
+	View         string // "day", "week", "month", "agenda"
+	AnchorDate   time.Time
+	PrevDate     string
+	NextDate     string
+	TodayDate    string
+	RangeLabel   string
+	MemberFilter string
+	Members      []members.Member
+	Days         []CalendarDayColumn
+	Events       []calendar.Event
+	Connections  []calendar.Connection
+	Loc          *time.Location
+}
+
+type EventModalData struct {
+	IsEdit      bool
+	Event       *calendar.Event
+	DefaultDate string
+	Members     []members.Member
+	Connections []calendar.Connection
+	Loc         *time.Location
+}
+
+templ CalendarPage(data CalendarData) {
+	@AppShell(data.Shell) {
+		<div
+			id="calendar-board"
+			hx-get={ calendarURL(data.View, data.AnchorDate.Format("2006-01-02"), data.MemberFilter) + "&partial=1" }
+			hx-trigger="ff:calendar from:body"
+			hx-swap="outerHTML"
+		>
+			@CalendarBoard(data)
+		</div>
+	}
+}
+
+templ CalendarBoard(data CalendarData) {
+	<div
+		id="calendar-board"
+		hx-get={ calendarURL(data.View, data.AnchorDate.Format("2006-01-02"), data.MemberFilter) + "&partial=1" }
+		hx-trigger="ff:calendar from:body"
+		hx-swap="outerHTML"
+		class="space-y-4"
+	>
+		<!-- Header Toolbar -->
+		<div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-surface p-3.5 sm:p-4 rounded-3xl border border-stone-200/75 card-soft">
+			<div class="flex items-center justify-between lg:justify-start gap-2 min-w-0 flex-wrap sm:flex-nowrap">
+				<div class="flex items-center gap-1.5 shrink-0">
+					<a href={ templ.SafeURL(calendarURL(data.View, data.PrevDate, data.MemberFilter)) } class="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-cream hover:bg-cream-dark flex items-center justify-center text-ink transition" aria-label="Previous">
+						@NavIcon("chevron-left", "w-4 h-4")
+					</a>
+					<a href={ templ.SafeURL(calendarURL(data.View, data.TodayDate, data.MemberFilter)) } class="px-3 sm:px-3.5 h-9 sm:h-10 rounded-xl bg-cream hover:bg-cream-dark flex items-center justify-center font-semibold text-xs sm:text-sm text-ink transition whitespace-nowrap">Today</a>
+					<a href={ templ.SafeURL(calendarURL(data.View, data.NextDate, data.MemberFilter)) } class="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-cream hover:bg-cream-dark flex items-center justify-center text-ink transition" aria-label="Next">
+						@NavIcon("chevron-right", "w-4 h-4")
+					</a>
+				</div>
+				<h1 class="text-sm sm:text-xl font-bold tracking-tight text-ink whitespace-nowrap">{ data.RangeLabel }</h1>
+			</div>
+
+			<div class="flex items-center justify-between sm:justify-end gap-2.5 flex-wrap">
+				<!-- View Switcher -->
+				<div class="inline-flex bg-cream p-1 rounded-2xl">
+					for _, v := range []struct{ key, label string }{
+						{"day", "Day"},
+						{"week", "Week"},
+						{"month", "Month"},
+						{"agenda", "Agenda"},
+					} {
+						<a
+							href={ templ.SafeURL(calendarURL(v.key, data.AnchorDate.Format("2006-01-02"), data.MemberFilter)) }
+							class={ "px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold transition whitespace-nowrap",
+								templ.KV("bg-surface text-ink shadow-xs", data.View == v.key),
+								templ.KV("text-ink-muted hover:text-ink", data.View != v.key) }
+						>
+							{ v.label }
+						</a>
+					}
+				</div>
+
+				<button
+					type="button"
+					hx-get={ "/calendar/events/new?date=" + data.AnchorDate.Format("2006-01-02") }
+					hx-target="#modal-root"
+					hx-swap="innerHTML"
+					class="inline-flex items-center gap-1.5 px-4 py-2 rounded-2xl bg-brand hover:bg-brand-dark text-white font-semibold text-sm shadow-xs transition cursor-pointer whitespace-nowrap"
+				>
+					@NavIcon("plus", "w-4 h-4")
+					<span>Add Event</span>
+				</button>
+			</div>
+		</div>
+
+		<!-- Member Color Filter Bar (no visible scrollbar) -->
+		<div class="flex items-center gap-2 overflow-x-auto no-scrollbar scroll-touch py-0.5">
+			<a
+				href={ templ.SafeURL(calendarURL(data.View, data.AnchorDate.Format("2006-01-02"), "")) }
+				class={ "shrink-0 px-4 py-2 rounded-2xl text-sm font-semibold border transition whitespace-nowrap",
+					templ.KV("bg-ink text-white border-ink dark:bg-cream-dark dark:text-ink dark:border-brand/60 shadow-xs", data.MemberFilter == ""),
+					templ.KV("bg-surface text-ink-muted border-stone-200/75 hover:text-ink", data.MemberFilter != "") }
+			>
+				All Family
+			</a>
+			for _, m := range data.Members {
+				<a
+					href={ templ.SafeURL(calendarURL(data.View, data.AnchorDate.Format("2006-01-02"), m.ID)) }
+					class={ "shrink-0 flex items-center gap-2 px-3.5 py-2 rounded-2xl text-sm font-semibold border transition whitespace-nowrap",
+						templ.KV("text-white shadow-xs", data.MemberFilter == m.ID),
+						templ.KV("bg-surface text-ink border-stone-200/75 hover:bg-cream-dark", data.MemberFilter != m.ID) }
+					style={ memberFilterStyle(data.MemberFilter == m.ID, m.Color) }
+				>
+					if data.MemberFilter != m.ID {
+						<span class="w-2.5 h-2.5 rounded-full shrink-0" style={ "background-color:" + m.Color }></span>
+					}
+					<span>{ m.AvatarEmoji } { m.Name }</span>
+				</a>
+			}
+		</div>
+
+		<!-- Active Calendar View -->
+		switch data.View {
+		case "day":
+			@calendarDayView(data)
+		case "month":
+			@calendarMonthView(data)
+		case "agenda":
+			@calendarAgendaView(data)
+		default:
+			@calendarWeekView(data)
+		}
+	</div>
+}
+
+templ calendarWeekView(data CalendarData) {
+	<!-- Full 7-day horizontal board on tablet/wall displays (md/lg+), compact stacked list on mobile -->
+	<div class="grid grid-cols-1 lg:grid-cols-7 gap-2.5 lg:gap-3">
+		for _, day := range data.Days {
+			<div class={ "bg-surface rounded-3xl border p-3.5 lg:p-3 flex flex-col card-soft transition",
+				templ.KV("border-brand ring-2 ring-brand/15 bg-brand/[0.02]", day.IsToday),
+				templ.KV("border-stone-200/75", !day.IsToday),
+				templ.KV("lg:min-h-[540px]", true) }>
+				<div class="flex items-center justify-between pb-2.5 mb-2.5 border-b border-stone-100">
+					<div class="flex lg:flex-col items-baseline lg:items-start gap-2 lg:gap-0">
+						<div class={ "text-[11px] font-bold uppercase tracking-wider",
+							templ.KV("text-brand", day.IsToday),
+							templ.KV("text-ink-muted", !day.IsToday) }>
+							{ day.Date.Format("Mon") }
+						</div>
+						<div class="flex items-center gap-2">
+							<span class={ "text-xl lg:text-2xl font-bold leading-tight",
+								templ.KV("text-brand", day.IsToday),
+								templ.KV("text-ink", !day.IsToday) }>
+								{ day.Date.Format("2") }
+							</span>
+							if day.IsToday {
+								<span class="px-2 py-0.5 rounded-full bg-brand/12 text-brand text-[10px] font-bold uppercase tracking-wider">Today</span>
+							}
+						</div>
+					</div>
+					<button
+						type="button"
+						hx-get={ "/calendar/events/new?date=" + day.DateKey }
+						hx-target="#modal-root"
+						hx-swap="innerHTML"
+						class="w-8 h-8 rounded-xl bg-cream hover:bg-cream-dark text-ink-muted hover:text-ink flex items-center justify-center cursor-pointer transition"
+						title="Add event"
+					>
+						@NavIcon("plus", "w-4 h-4")
+					</button>
+				</div>
+				<div class="space-y-2 flex-1">
+					if len(day.Events) == 0 {
+						<div class="text-xs text-stone-400 py-1 lg:py-6 text-left lg:text-center">No plans yet</div>
+					}
+					for _, ev := range day.Events {
+						@eventCard(ev, data.Loc)
+					}
+				</div>
+			</div>
+		}
+	</div>
+}
+
+templ calendarDayView(data CalendarData) {
+	if len(data.Days) > 0 {
+		<div class="bg-surface rounded-3xl border border-stone-200/75 card-soft p-5 sm:p-6 space-y-3">
+			if len(data.Days[0].Events) == 0 {
+				<div class="text-center py-14 space-y-2">
+					<div class="text-4xl">☀️</div>
+					<div class="text-lg font-bold text-ink">Wide open day</div>
+					<p class="text-sm text-ink-muted">Tap "+ Add Event" to schedule something for the family.</p>
+				</div>
+			}
+			for _, ev := range data.Days[0].Events {
+				@eventCardLarge(ev, data.Loc)
+			}
+		</div>
+	}
+}
+
+templ calendarMonthView(data CalendarData) {
+	<div class="bg-surface rounded-3xl border border-stone-200/75 card-soft overflow-hidden">
+		<div class="grid grid-cols-7 border-b border-stone-200/70 bg-cream/70">
+			for _, wd := range []string{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"} {
+				<div class="py-2.5 text-center text-xs font-bold uppercase tracking-wider text-ink-muted">{ wd }</div>
+			}
+		</div>
+		<div class="grid grid-cols-7 divide-x divide-y divide-stone-100">
+			for _, day := range data.Days {
+				<div class={ "min-h-[82px] sm:min-h-[104px] lg:min-h-[112px] p-1.5 sm:p-2 flex flex-col gap-1",
+					templ.KV("bg-cream/45 text-stone-400", !day.InMonth),
+					templ.KV("bg-brand/[0.04]", day.IsToday) }>
+					<div class="flex items-center justify-between">
+						<a
+							href={ templ.SafeURL(calendarURL("day", day.DateKey, data.MemberFilter)) }
+							class={ "w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold transition",
+								templ.KV("bg-brand text-white shadow-xs", day.IsToday),
+								templ.KV("text-ink hover:bg-cream-dark", !day.IsToday && day.InMonth) }
+						>
+							{ day.Date.Format("2") }
+						</a>
+					</div>
+					<div class="space-y-1 overflow-hidden">
+						for i, ev := range day.Events {
+							if i < 3 {
+								<button
+									type="button"
+									hx-get={ "/calendar/events/" + ev.ID }
+									hx-target="#modal-root"
+									hx-swap="innerHTML"
+									class="w-full text-left px-1.5 py-0.5 sm:py-1 rounded-lg text-[11px] font-semibold text-white truncate block cursor-pointer hover:opacity-90 transition"
+									style={ "background-color:" + ev.Color }
+								>
+									if !ev.AllDay {
+										{ shortTime(ev.StartAt.In(data.Loc)) + " " }
+									}
+									{ ev.Title }
+								</button>
+							}
+						}
+						if len(day.Events) > 3 {
+							<a href={ templ.SafeURL(calendarURL("day", day.DateKey, data.MemberFilter)) } class="block text-[11px] font-bold text-ink-muted pl-1 hover:text-ink">
+								+{ formatInt(len(day.Events) - 3) } more
+							</a>
+						}
+					</div>
+				</div>
+			}
+		</div>
+	</div>
+}
+
+templ calendarAgendaView(data CalendarData) {
+	<div class="space-y-3.5">
+		if len(data.Events) == 0 {
+			<div class="bg-surface rounded-3xl border border-stone-200/75 card-soft p-12 text-center space-y-2">
+				<div class="text-4xl">🗓️</div>
+				<div class="text-lg font-bold text-ink">No upcoming events in the next 14 days</div>
+				<p class="text-sm text-ink-muted">Connect Google Calendar, Outlook, or an .ics feed in Settings — or add an event above.</p>
+			</div>
+		}
+		for _, day := range data.Days {
+			if len(day.Events) > 0 {
+				<div class="bg-surface rounded-3xl border border-stone-200/75 card-soft p-4 sm:p-5 space-y-3">
+					<div class="flex items-center gap-3">
+						<span class={ "px-3 py-1 rounded-xl text-sm font-bold",
+							templ.KV("bg-brand text-white", day.IsToday),
+							templ.KV("bg-cream text-ink", !day.IsToday) }>
+							{ day.Date.Format("Mon, Jan 2") }
+						</span>
+						if day.IsToday {
+							<span class="text-xs font-bold uppercase tracking-wider text-brand">Today</span>
+						}
+					</div>
+					<div class="space-y-2">
+						for _, ev := range day.Events {
+							@eventCardLarge(ev, data.Loc)
+						}
+					</div>
+				</div>
+			}
+		}
+	</div>
+}
+
+templ eventCard(ev calendar.Event, loc *time.Location) {
+	<button
+		type="button"
+		hx-get={ "/calendar/events/" + ev.ID }
+		hx-target="#modal-root"
+		hx-swap="innerHTML"
+		class="w-full text-left p-2.5 rounded-2xl border-l-[3.5px] bg-cream/75 hover:bg-cream-dark transition cursor-pointer"
+		style={ "border-left-color:" + ev.Color }
+	>
+		<div class="text-[11px] font-semibold text-ink-muted flex items-center justify-between gap-1">
+			<span class="whitespace-nowrap">
+				if ev.AllDay {
+					All day
+				} else {
+					{ ev.StartAt.In(loc).Format("3:04 PM") }
+				}
+			</span>
+			if ev.MemberEmoji != "" {
+				<span>{ ev.MemberEmoji }</span>
+			}
+		</div>
+		<div class="font-bold text-sm text-ink leading-snug mt-0.5 line-clamp-2">{ ev.Title }</div>
+		if ev.Location != "" {
+			<div class="text-[11px] text-ink-muted truncate mt-0.5">📍 { ev.Location }</div>
+		}
+	</button>
+}
+
+templ eventCardLarge(ev calendar.Event, loc *time.Location) {
+	<button
+		type="button"
+		hx-get={ "/calendar/events/" + ev.ID }
+		hx-target="#modal-root"
+		hx-swap="innerHTML"
+		class="w-full text-left p-4 rounded-2xl border-l-4 bg-cream/65 hover:bg-cream-dark flex items-center justify-between gap-4 transition cursor-pointer"
+		style={ "border-left-color:" + ev.Color }
+	>
+		<div class="min-w-0">
+			<div class="flex items-center gap-2 text-xs font-semibold text-ink-muted">
+				<span class="whitespace-nowrap">
+					if ev.AllDay {
+						All Day
+					} else {
+						{ ev.StartAt.In(loc).Format("3:04 PM") } – { ev.EndAt.In(loc).Format("3:04 PM") }
+					}
+				</span>
+				if ev.Provider != "" {
+					<span class="px-2 py-0.5 rounded-full bg-surface border border-stone-200 text-[10px] font-bold uppercase">{ ev.Provider }</span>
+				}
+			</div>
+			<div class="text-base font-bold text-ink mt-0.5 truncate">{ ev.Title }</div>
+			if ev.Location != "" {
+				<div class="text-xs text-ink-muted mt-0.5">📍 { ev.Location }</div>
+			}
+		</div>
+		if ev.MemberName != "" {
+			<span class="shrink-0 px-3 py-1 rounded-full text-xs font-bold text-white" style={ "background-color:" + ev.Color }>
+				{ ev.MemberEmoji } { ev.MemberName }
+			</span>
+		}
+	</button>
+}
+
+templ EventModal(data EventModalData) {
+	<div
+		class="fixed inset-0 z-40 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+		@click.self="document.getElementById('modal-root').innerHTML = ''"
+		@keydown.escape.window="document.getElementById('modal-root').innerHTML = ''"
+	>
+		<div class="bg-surface rounded-3xl shadow-2xl border border-stone-200/80 w-full max-w-lg max-h-[90vh] overflow-y-auto p-6 space-y-5">
+			<div class="flex items-center justify-between">
+				<h2 class="text-xl font-bold text-ink">
+					if data.IsEdit {
+						Event Details
+					} else {
+						New Family Event
+					}
+				</h2>
+				<button type="button" onclick="document.getElementById('modal-root').innerHTML = ''" class="w-9 h-9 rounded-xl bg-cream hover:bg-cream-dark font-bold text-ink-muted cursor-pointer transition">✕</button>
+			</div>
+
+			if data.IsEdit && data.Event.ReadOnly {
+				<div class="space-y-3 text-sm">
+					<div class="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold">
+						Synced from read-only .ics feed — edit in its source calendar.
+					</div>
+					<div><span class="font-bold text-ink text-lg">{ data.Event.Title }</span></div>
+					<div class="text-ink-muted">
+						if data.Event.AllDay {
+							{ data.Event.StartAt.In(data.Loc).Format("Monday, Jan 2, 2006") } (All day)
+						} else {
+							{ data.Event.StartAt.In(data.Loc).Format("Mon, Jan 2 · 3:04 PM") } – { data.Event.EndAt.In(data.Loc).Format("3:04 PM") }
+						}
+					</div>
+					if data.Event.Location != "" {
+						<div>📍 { data.Event.Location }</div>
+					}
+					if data.Event.Description != "" {
+						<p class="whitespace-pre-line text-ink-muted bg-cream p-3 rounded-2xl">{ data.Event.Description }</p>
+					}
+				</div>
+			} else {
+				<form
+					method="POST"
+					action={ templ.SafeURL(eventFormAction(data)) }
+					class="space-y-4"
+				>
+					<div>
+						<label class="block text-sm font-semibold text-ink mb-1">Title</label>
+						<input name="title" required value={ eventField(data.Event, "title") } placeholder="Soccer practice, Dentist, Family movie night..." class="w-full px-4 py-3 rounded-2xl border border-stone-200 bg-cream/60 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand"/>
+					</div>
+
+					<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+						<div>
+							<label class="block text-sm font-semibold text-ink mb-1">Starts</label>
+							<input name="start_at" type="datetime-local" required value={ eventDateTimeValue(data, true) } class="w-full px-3.5 py-2.5 rounded-2xl border border-stone-200 bg-cream/60"/>
+						</div>
+						<div>
+							<label class="block text-sm font-semibold text-ink mb-1">Ends</label>
+							<input name="end_at" type="datetime-local" required value={ eventDateTimeValue(data, false) } class="w-full px-3.5 py-2.5 rounded-2xl border border-stone-200 bg-cream/60"/>
+						</div>
+					</div>
+
+					<div class="flex items-center gap-3">
+						<label class="inline-flex items-center gap-2 text-sm font-semibold text-ink cursor-pointer">
+							<input type="checkbox" name="all_day" value="1" checked?={ data.Event != nil && data.Event.AllDay } class="w-5 h-5 rounded accent-brand"/>
+							All-day event
+						</label>
+					</div>
+
+					<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+						<div>
+							<label class="block text-sm font-semibold text-ink mb-1">Family Member</label>
+							<select name="member_id" class="w-full px-3.5 py-2.5 rounded-2xl border border-stone-200 bg-cream/60">
+								<option value="">Everyone / Family</option>
+								for _, m := range data.Members {
+									<option value={ m.ID } selected?={ data.Event != nil && data.Event.MemberID != nil && *data.Event.MemberID == m.ID }>
+										{ m.AvatarEmoji } { m.Name }
+									</option>
+								}
+							</select>
+						</div>
+						if !data.IsEdit {
+							<div>
+								<label class="block text-sm font-semibold text-ink mb-1">Save To Calendar</label>
+								<select name="connection_id" class="w-full px-3.5 py-2.5 rounded-2xl border border-stone-200 bg-cream/60">
+									<option value="">FamFrame Local</option>
+									for _, c := range data.Connections {
+										if !c.ReadOnly && c.Enabled {
+											<option value={ c.ID }>{ c.Name } (Two-Way)</option>
+										}
+									}
+								</select>
+							</div>
+						} else {
+							<div>
+								<label class="block text-sm font-semibold text-ink mb-1">Repeat</label>
+								<select name="rrule" class="w-full px-3.5 py-2.5 rounded-2xl border border-stone-200 bg-cream/60">
+									<option value="" selected?={ data.Event.RRule == "" }>Does not repeat</option>
+									<option value="FREQ=DAILY" selected?={ data.Event.RRule == "FREQ=DAILY" }>Daily</option>
+									<option value="FREQ=WEEKLY" selected?={ data.Event.RRule == "FREQ=WEEKLY" }>Weekly</option>
+									<option value="FREQ=MONTHLY" selected?={ data.Event.RRule == "FREQ=MONTHLY" }>Monthly</option>
+								</select>
+							</div>
+						}
+					</div>
+
+					if !data.IsEdit {
+						<div>
+							<label class="block text-sm font-semibold text-ink mb-1">Repeat</label>
+							<select name="rrule" class="w-full px-3.5 py-2.5 rounded-2xl border border-stone-200 bg-cream/60">
+								<option value="">Does not repeat</option>
+								<option value="FREQ=DAILY">Daily</option>
+								<option value="FREQ=WEEKLY">Weekly</option>
+								<option value="FREQ=MONTHLY">Monthly</option>
+							</select>
+						</div>
+					}
+
+					<div>
+						<label class="block text-sm font-semibold text-ink mb-1">Location</label>
+						<input name="location" value={ eventField(data.Event, "location") } placeholder="Optional address or room" class="w-full px-4 py-2.5 rounded-2xl border border-stone-200 bg-cream/60"/>
+					</div>
+
+					<div>
+						<label class="block text-sm font-semibold text-ink mb-1">Notes</label>
+						<textarea name="description" rows="2" class="w-full px-4 py-2.5 rounded-2xl border border-stone-200 bg-cream/60">{ eventField(data.Event, "description") }</textarea>
+					</div>
+
+					<div class="flex items-center justify-between pt-2">
+						if data.IsEdit {
+							<button
+								type="submit"
+								formaction={ "/calendar/events/" + data.Event.ID + "/delete" }
+								data-confirm-title="Delete Event?"
+								data-confirm="This will remove the event from your family calendar (and from Google/Outlook if synced)."
+								data-confirm-btn="Delete"
+								class="px-4 py-2.5 rounded-2xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-sm cursor-pointer"
+							>
+								Delete
+							</button>
+						} else {
+							<span></span>
+						}
+						<div class="flex items-center gap-2">
+							<button type="button" onclick="document.getElementById('modal-root').innerHTML = ''" class="px-4 py-2.5 rounded-2xl bg-cream hover:bg-cream-dark text-ink-muted font-semibold text-sm cursor-pointer">Cancel</button>
+							<button type="submit" class="px-6 py-2.5 rounded-2xl bg-brand hover:bg-brand-dark text-white font-semibold text-sm shadow-xs cursor-pointer">
+								if data.IsEdit {
+									Save Changes
+								} else {
+									Create Event
+								}
+							</button>
+						</div>
+					</div>
+				</form>
+			}
+		</div>
+	</div>
+}
+
+func calendarURL(view, date, member string) string {
+	u := fmt.Sprintf("/calendar?view=%s&date=%s", view, date)
+	if member != "" {
+		u += "&member=" + member
+	}
+	return u
+}
+
+func memberFilterStyle(active bool, color string) string {
+	if active {
+		return "background-color:" + color + ";border-color:" + color
+	}
+	return ""
+}
+
+func eventFormAction(data EventModalData) string {
+	if data.IsEdit && data.Event != nil {
+		return "/calendar/events/" + data.Event.ID
+	}
+	return "/calendar/events"
+}
+
+func eventField(ev *calendar.Event, field string) string {
+	if ev == nil {
+		return ""
+	}
+	switch field {
+	case "title":
+		return ev.Title
+	case "location":
+		return ev.Location
+	case "description":
+		return ev.Description
+	}
+	return ""
+}
+
+func eventDateTimeValue(data EventModalData, isStart bool) string {
+	if data.Event != nil {
+		if isStart {
+			return data.Event.StartAt.In(data.Loc).Format("2006-01-02T15:04")
+		}
+		return data.Event.EndAt.In(data.Loc).Format("2006-01-02T15:04")
+	}
+	d := data.DefaultDate
+	if d == "" {
+		d = time.Now().In(data.Loc).Format("2006-01-02")
+	}
+	if isStart {
+		return d + "T09:00"
+	}
+	return d + "T10:00"
+}

@@ -1,0 +1,19 @@
+{
+  "name": "FamFrame — Family Wall Planner",
+  "short_name": "FamFrame",
+  "description": "Self-hosted family calendar, chore chart, meal planner, shared lists, and digital photo frame.",
+  "start_url": "/calendar",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#FAF8F5",
+  "theme_color": "#E07A5F",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "/static/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

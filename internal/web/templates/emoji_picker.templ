@@ -1,0 +1,46 @@
+package templates
+
+// EmojiPicker renders a uniform h-11 touchscreen-friendly emoji selector with curated presets.
+templ EmojiPicker(name, defaultVal string, presets []string) {
+	<div
+		class="relative"
+		x-data={ "{ open: false, val: " + jsQuote(defaultVal) + " }" }
+		@click.outside="open = false"
+		@keydown.escape.window="open = false"
+	>
+		<input type="hidden" name={ name } :value="val"/>
+		<button
+			type="button"
+			@click="open = !open"
+			class="w-full h-11 px-2 rounded-2xl border border-stone-200 bg-cream/60 hover:bg-cream-dark flex items-center justify-center text-lg leading-none cursor-pointer transition"
+			title="Choose icon"
+		>
+			<span x-text="val">{ defaultVal }</span>
+		</button>
+		<div
+			x-show="open"
+			x-cloak
+			x-transition.opacity.duration.120ms
+			class="absolute left-0 top-full mt-1.5 z-40 w-56 bg-surface border border-stone-200 rounded-2xl shadow-xl p-2 space-y-2"
+		>
+			<div class="grid grid-cols-6 gap-1">
+				for _, e := range presets {
+					<button
+						type="button"
+						@click={ "val = " + jsQuote(e) + "; open = false" }
+						class="h-8 rounded-xl hover:bg-cream-dark flex items-center justify-center text-lg cursor-pointer transition"
+					>
+						{ e }
+					</button>
+				}
+			</div>
+			<input
+				type="text"
+				x-model="val"
+				maxlength="4"
+				placeholder="Or type emoji"
+				class="w-full h-8 px-2.5 rounded-xl border border-stone-200 bg-cream/60 text-center text-sm"
+			/>
+		</div>
+	</div>
+}

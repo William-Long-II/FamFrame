@@ -1,0 +1,519 @@
+package handlers
+
+import (
+	"fmt"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"famframe/internal/auth"
+	"famframe/internal/calendar"
+	"famframe/internal/crypto"
+	"famframe/internal/web/templates"
+
+	qrcode "github.com/skip2/go-qrcode"
+)
+
+const oauthStateCookie = "ff_oauth_state"
+
+// --- Photos ---
+
+func (s *Server) handlePhotos(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	shell, _ := s.shellProps(r, "Photo Frame", "photos")
+	albumID := r.URL.Query().Get("album")
+	albums, _ := s.Photos.ListAlbums(r.Context(), p.HouseholdID)
+	photoList, _ := s.Photos.ListPhotos(r.Context(), p.HouseholdID, albumID)
+
+	data := templates.PhotosData{
+		Shell:         shell,
+		Albums:        albums,
+		ActiveAlbumID: albumID,
+		Photos:        photoList,
+	}
+	if r.URL.Query().Get("partial") == "1" {
+		s.render(w, r, templates.PhotosBoard(data))
+		return
+	}
+	s.render(w, r, templates.PhotosPage(data))
+}
+
+func (s *Server) handleAlbumCreate(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	if err := s.Photos.CreateAlbum(r.Context(), p.HouseholdID, r.FormValue("name")); err != nil {
+		redirectWithFlash(w, r, "/photos", "", err.Error())
+		return
+	}
+	redirectWithFlash(w, r, "/photos", "Album created!", "")
+}
+
+func (s *Server) handleAlbumToggleScreensaver(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	_ = s.Photos.ToggleAlbumScreensaver(r.Context(), p.HouseholdID, r.PathValue("id"))
+	http.Redirect(w, r, "/photos", http.StatusSeeOther)
+}
+
+func (s *Server) handlePhotoUpload(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	if err := r.ParseMultipartForm(48 << 20); err != nil {
+		redirectWithFlash(w, r, "/photos", "", "Upload too large or invalid form.")
+		return
+	}
+	var albumID *string
+	if aid := strings.TrimSpace(r.FormValue("album_id")); aid != "" {
+		albumID = &aid
+	}
+	caption := r.FormValue("caption")
+
+	files := r.MultipartForm.File["photos"]
+	uploaded := 0
+	for _, fh := range files {
+		f, err := fh.Open()
+		if err != nil {
+			continue
+		}
+		_, err = s.Photos.Upload(r.Context(), p.HouseholdID, albumID, caption, f)
+		f.Close()
+		if err == nil {
+			uploaded++
+		}
+	}
+	if uploaded == 0 {
+		redirectWithFlash(w, r, "/photos", "", "No valid photos were uploaded (use JPEG, PNG, or GIF).")
+		return
+	}
+	redirectWithFlash(w, r, "/photos", fmt.Sprintf("Uploaded %d photo(s) to your family frame!", uploaded), "")
+}
+
+func (s *Server) handlePhotoDelete(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	_ = s.Photos.Delete(r.Context(), p.HouseholdID, r.PathValue("id"))
+	http.Redirect(w, r, "/photos", http.StatusSeeOther)
+}
+
+func (s *Server) handlePhotoFile(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	fullPath, err := s.Photos.FilePath(p.HouseholdID, r.PathValue("filename"))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	http.ServeFile(w, r, fullPath)
+}
+
+// --- Settings ---
+
+func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, pairing *auth.PairingCode) {
+	p := auth.FromContext(r.Context())
+	shell, _ := s.shellProps(r, "Settings", "settings")
+	mems, _ := s.Members.List(r.Context(), p.HouseholdID)
+	conns, _ := s.Calendar.ListConnections(r.Context(), p.HouseholdID)
+	kiosks, _ := s.Auth.ListKioskDevices(r.Context(), p.HouseholdID)
+
+	if pairing == nil {
+		if qCode := strings.TrimSpace(r.URL.Query().Get("pair_code")); qCode != "" {
+			if active, err := s.Auth.GetActivePairingCode(r.Context(), p.HouseholdID, qCode); err == nil && active != nil {
+				pairing = active
+			}
+		}
+	}
+
+	var pairingURL string
+	if pairing != nil {
+		pairingURL = s.Cfg.BaseURL + "/pair?code=" + url.QueryEscape(pairing.Code)
+	}
+
+	s.render(w, r, templates.SettingsPage(templates.SettingsData{
+		Shell:             shell,
+		Members:           mems,
+		Connections:       conns,
+		KioskDevices:      kiosks,
+		NewPairingCode:    pairing,
+		PairingURL:        pairingURL,
+		GoogleConfigured:  s.Cfg.GoogleOAuthConfigured(),
+		OutlookConfigured: s.Cfg.MicrosoftOAuthConfigured(),
+		BaseURL:           s.Cfg.BaseURL,
+	}))
+}
+
+func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
+	s.renderSettings(w, r, nil)
+}
+
+func (s *Server) handleUpdateHousehold(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	cur, err := s.Auth.GetHousehold(r.Context(), p.HouseholdID)
+	if err != nil {
+		redirectWithFlash(w, r, "/settings", "", err.Error())
+		return
+	}
+
+	cur.Name = strings.TrimSpace(r.FormValue("name"))
+	cur.Timezone = r.FormValue("timezone")
+	cur.TempUnit = r.FormValue("temp_unit")
+	if v, err := strconv.Atoi(r.FormValue("screensaver_minutes")); err == nil && v >= 0 {
+		cur.ScreensaverMinutes = v
+	}
+	if v, err := strconv.Atoi(r.FormValue("screensaver_interval_sec")); err == nil && v >= 5 {
+		cur.ScreensaverIntervalSec = v
+	}
+	cur.SleepEnabled = r.FormValue("sleep_enabled") == "1"
+	if v := r.FormValue("sleep_start"); v != "" {
+		cur.SleepStart = v
+	}
+	if v := r.FormValue("sleep_end"); v != "" {
+		cur.SleepEnd = v
+	}
+
+	newCity := strings.TrimSpace(r.FormValue("weather_city"))
+	if newCity == "" {
+		cur.WeatherCity = ""
+		cur.WeatherLat = 0
+		cur.WeatherLon = 0
+	} else if !strings.EqualFold(newCity, cur.WeatherCity) || (cur.WeatherLat == 0 && cur.WeatherLon == 0) {
+		if geo, err := s.Weather.GeocodeCity(r.Context(), newCity); err == nil {
+			cur.WeatherCity = geo.Name
+			if geo.Admin1 != "" {
+				cur.WeatherCity = geo.Name + ", " + geo.Admin1
+			}
+			cur.WeatherLat = geo.Latitude
+			cur.WeatherLon = geo.Longitude
+		} else {
+			cur.WeatherCity = newCity
+		}
+	}
+
+	if err := s.Auth.UpdateHouseholdSettings(r.Context(), *cur); err != nil {
+		redirectWithFlash(w, r, "/settings", "", err.Error())
+		return
+	}
+	s.Broker.Publish(p.HouseholdID, "settings", "refresh")
+	redirectWithFlash(w, r, "/settings", "Household & display settings saved!", "")
+}
+
+func (s *Server) handleUpdatePIN(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	if err := s.Auth.UpdateParentPIN(r.Context(), p.HouseholdID, r.FormValue("pin")); err != nil {
+		redirectWithFlash(w, r, "/settings", "", err.Error())
+		return
+	}
+	redirectWithFlash(w, r, "/settings", "Parent PIN updated.", "")
+}
+
+func (s *Server) handleMemberCreate(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	if _, err := s.Members.Create(
+		r.Context(), p.HouseholdID,
+		r.FormValue("name"), r.FormValue("color"),
+		r.FormValue("avatar_emoji"), r.FormValue("role"),
+	); err != nil {
+		redirectWithFlash(w, r, "/settings", "", err.Error())
+		return
+	}
+	s.Broker.Publish(p.HouseholdID, "chores", "refresh")
+	s.Broker.Publish(p.HouseholdID, "calendar", "refresh")
+	redirectWithFlash(w, r, "/settings", "Family member added!", "")
+}
+
+func (s *Server) handleMemberDelete(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	_ = s.Members.Delete(r.Context(), p.HouseholdID, r.PathValue("id"))
+	redirectWithFlash(w, r, "/settings", "Family member removed.", "")
+}
+
+func (s *Server) handleCreatePairCode(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	code, err := s.Auth.CreatePairingCode(r.Context(), p.HouseholdID, r.FormValue("device_name"))
+	if err != nil {
+		redirectWithFlash(w, r, "/settings", "", err.Error())
+		return
+	}
+	http.Redirect(w, r, "/settings?pair_code="+url.QueryEscape(code.Code)+"#kiosk", http.StatusSeeOther)
+}
+
+func (s *Server) handleKioskQR(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	code := strings.TrimSpace(r.PathValue("code"))
+	active, err := s.Auth.GetActivePairingCode(r.Context(), p.HouseholdID, code)
+	if err != nil || active == nil {
+		http.NotFound(w, r)
+		return
+	}
+	pairURL := s.Cfg.BaseURL + "/pair?code=" + url.QueryEscape(active.Code)
+	pngBytes, err := qrcode.Encode(pairURL, qrcode.Medium, 240)
+	if err != nil {
+		http.Error(w, "qr generation failed", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(pngBytes)
+}
+
+func (s *Server) handleRevokeKiosk(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	_ = s.Auth.RevokeKioskDevice(r.Context(), p.HouseholdID, r.PathValue("id"))
+	redirectWithFlash(w, r, "/settings", "Wall display revoked.", "")
+}
+
+func (s *Server) handleUserCreate(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	if err := s.Auth.CreateAdultUser(
+		r.Context(), p.HouseholdID,
+		r.FormValue("name"), r.FormValue("email"),
+		r.FormValue("password"), r.FormValue("role"),
+	); err != nil {
+		redirectWithFlash(w, r, "/settings", "", err.Error())
+		return
+	}
+	redirectWithFlash(w, r, "/settings", "Login account created!", "")
+}
+
+// --- Calendar Sync Handlers ---
+
+func (s *Server) handleAddICS(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	var memberID *string
+	if mid := strings.TrimSpace(r.FormValue("member_id")); mid != "" {
+		memberID = &mid
+	}
+	if _, err := s.Calendar.AddICSConnection(
+		r.Context(), p.HouseholdID, memberID,
+		r.FormValue("name"), r.FormValue("ics_url"), r.FormValue("color"),
+	); err != nil {
+		redirectWithFlash(w, r, "/settings", "", err.Error())
+		return
+	}
+	redirectWithFlash(w, r, "/settings", ".ics calendar feed connected — syncing events now!", "")
+}
+
+func (s *Server) handleUpdateCalendar(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	var memberID *string
+	if mid := strings.TrimSpace(r.FormValue("member_id")); mid != "" {
+		memberID = &mid
+	}
+	color := strings.TrimSpace(r.FormValue("color"))
+	enabled := r.FormValue("enabled") != "0"
+	if err := s.Calendar.UpdateConnectionMeta(r.Context(), p.HouseholdID, r.PathValue("id"), memberID, color, enabled); err != nil {
+		redirectWithFlash(w, r, "/settings", "", err.Error())
+		return
+	}
+	redirectWithFlash(w, r, "/settings", "Calendar assignment updated.", "")
+}
+
+func (s *Server) handleSubCalendarsModal(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	connID := r.PathValue("id")
+	conn, err := s.Calendar.GetConnection(r.Context(), p.HouseholdID, connID)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	remotes, err := s.Calendar.ListRemoteCalendars(r.Context(), p.HouseholdID, connID)
+	errMsg := ""
+	if err != nil {
+		errMsg = err.Error()
+	}
+	mems, _ := s.Members.List(r.Context(), p.HouseholdID)
+	s.render(w, r, templates.SubCalendarsModal(templates.SubCalendarsModalData{
+		Connection: *conn,
+		Calendars:  remotes,
+		Members:    mems,
+		ErrMsg:     errMsg,
+	}))
+}
+
+func (s *Server) handleAddSubCalendar(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	var memberID *string
+	if mid := strings.TrimSpace(r.FormValue("member_id")); mid != "" {
+		memberID = &mid
+	}
+	readOnly := r.FormValue("read_only") == "1"
+	_, err := s.Calendar.AddSubCalendar(
+		r.Context(), p.HouseholdID, r.PathValue("id"),
+		r.FormValue("external_calendar_id"), r.FormValue("name"),
+		memberID, r.FormValue("color"), readOnly,
+	)
+	if err != nil {
+		redirectWithFlash(w, r, "/settings", "", err.Error())
+		return
+	}
+	redirectWithFlash(w, r, "/settings", "Sub-calendar added and syncing!", "")
+}
+
+func (s *Server) handleSyncCalendar(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	conn, err := s.Calendar.GetConnection(r.Context(), p.HouseholdID, r.PathValue("id"))
+	if err != nil {
+		redirectWithFlash(w, r, "/settings", "", "Calendar connection not found.")
+		return
+	}
+	if err := s.Calendar.SyncConnection(r.Context(), conn); err != nil {
+		redirectWithFlash(w, r, "/settings", "", "Sync failed: "+err.Error())
+		return
+	}
+	redirectWithFlash(w, r, "/settings", "Synced "+conn.Name+"!", "")
+}
+
+func (s *Server) handleDeleteCalendar(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	_ = s.Calendar.DeleteConnection(r.Context(), p.HouseholdID, r.PathValue("id"))
+	redirectWithFlash(w, r, "/settings", "Calendar disconnected.", "")
+}
+
+func (s *Server) setOAuthState(w http.ResponseWriter) (string, error) {
+	state, err := crypto.RandomToken(16)
+	if err != nil {
+		return "", err
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     oauthStateCookie,
+		Value:    state,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   s.Cfg.CookieSecure,
+		SameSite: http.SameSiteLaxMode,
+		Expires:  time.Now().Add(10 * time.Minute),
+	})
+	return state, nil
+}
+
+func (s *Server) verifyOAuthState(w http.ResponseWriter, r *http.Request) bool {
+	c, err := r.Cookie(oauthStateCookie)
+	http.SetCookie(w, &http.Cookie{
+		Name:   oauthStateCookie,
+		Value:  "",
+		Path:   "/",
+		MaxAge: -1,
+	})
+	return err == nil && c.Value != "" && c.Value == r.URL.Query().Get("state")
+}
+
+func (s *Server) handleGoogleOAuthStart(w http.ResponseWriter, r *http.Request) {
+	if !s.Cfg.GoogleOAuthConfigured() {
+		redirectWithFlash(w, r, "/settings", "", "Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in .env first.")
+		return
+	}
+	state, err := s.setOAuthState(w)
+	if err != nil {
+		redirectWithFlash(w, r, "/settings", "", err.Error())
+		return
+	}
+	http.Redirect(w, r, s.Calendar.GoogleAuthURL(state), http.StatusSeeOther)
+}
+
+func (s *Server) handleGoogleOAuthCallback(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	if !s.verifyOAuthState(w, r) {
+		redirectWithFlash(w, r, "/settings", "", "OAuth state verification failed. Please try connecting Google again.")
+		return
+	}
+	if errParam := r.URL.Query().Get("error"); errParam != "" {
+		redirectWithFlash(w, r, "/settings", "", "Google OAuth cancelled: "+errParam)
+		return
+	}
+	pendToken, err := s.Calendar.StartPendingGoogleOAuth(r.Context(), p.HouseholdID, r.URL.Query().Get("code"))
+	if err != nil {
+		redirectWithFlash(w, r, "/settings", "", "Google connect failed: "+err.Error())
+		return
+	}
+	http.Redirect(w, r, "/settings/calendars/select?pending="+url.QueryEscape(pendToken), http.StatusSeeOther)
+}
+
+func (s *Server) handleOutlookOAuthStart(w http.ResponseWriter, r *http.Request) {
+	if !s.Cfg.MicrosoftOAuthConfigured() {
+		redirectWithFlash(w, r, "/settings", "", "Set MICROSOFT_CLIENT_ID and MICROSOFT_CLIENT_SECRET in .env first.")
+		return
+	}
+	state, err := s.setOAuthState(w)
+	if err != nil {
+		redirectWithFlash(w, r, "/settings", "", err.Error())
+		return
+	}
+	http.Redirect(w, r, s.Calendar.OutlookAuthURL(state), http.StatusSeeOther)
+}
+
+func (s *Server) handleOutlookOAuthCallback(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	if !s.verifyOAuthState(w, r) {
+		redirectWithFlash(w, r, "/settings", "", "OAuth state verification failed. Please try connecting Outlook again.")
+		return
+	}
+	if errParam := r.URL.Query().Get("error"); errParam != "" {
+		redirectWithFlash(w, r, "/settings", "", "Outlook OAuth cancelled: "+errParam)
+		return
+	}
+	pendToken, err := s.Calendar.StartPendingOutlookOAuth(r.Context(), p.HouseholdID, r.URL.Query().Get("code"))
+	if err != nil {
+		redirectWithFlash(w, r, "/settings", "", "Outlook connect failed: "+err.Error())
+		return
+	}
+	http.Redirect(w, r, "/settings/calendars/select?pending="+url.QueryEscape(pendToken), http.StatusSeeOther)
+}
+
+func (s *Server) handleSelectCalendarsPage(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	token := strings.TrimSpace(r.URL.Query().Get("pending"))
+	pend := s.Calendar.GetPendingOAuth(token, p.HouseholdID)
+	if pend == nil {
+		redirectWithFlash(w, r, "/settings", "", "Calendar selection session expired — please connect your account again.")
+		return
+	}
+	shell, _ := s.shellProps(r, "Choose Calendars", "settings")
+	mems, _ := s.Members.List(r.Context(), p.HouseholdID)
+	s.render(w, r, templates.SelectCalendarsPage(templates.SelectCalendarsData{
+		Shell:   shell,
+		Pending: *pend,
+		Members: mems,
+	}))
+}
+
+func (s *Server) handleSelectCalendarsSubmit(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	if err := r.ParseForm(); err != nil {
+		redirectWithFlash(w, r, "/settings", "", "Invalid form submission.")
+		return
+	}
+	token := strings.TrimSpace(r.FormValue("pending"))
+	pend := s.Calendar.GetPendingOAuth(token, p.HouseholdID)
+	if pend == nil {
+		redirectWithFlash(w, r, "/settings", "", "Calendar selection session expired — please connect again.")
+		return
+	}
+
+	var selections []calendar.CalendarSelection
+	for _, idxStr := range r.Form["selected"] {
+		idx, err := strconv.Atoi(idxStr)
+		if err != nil || idx < 0 || idx >= len(pend.Calendars) {
+			continue
+		}
+		rc := pend.Calendars[idx]
+		var memberID *string
+		if mid := strings.TrimSpace(r.FormValue("member_" + idxStr)); mid != "" {
+			memberID = &mid
+		}
+		color := strings.TrimSpace(r.FormValue("color_" + idxStr))
+		if color == "" {
+			color = rc.Color
+		}
+		selections = append(selections, calendar.CalendarSelection{
+			ExternalCalendarID: rc.ID,
+			Name:               rc.Name,
+			MemberID:           memberID,
+			Color:              color,
+			ReadOnly:           rc.ReadOnly,
+		})
+	}
+
+	n, err := s.Calendar.FinalizePendingOAuth(r.Context(), p.HouseholdID, token, selections)
+	if err != nil {
+		redirectWithFlash(w, r, "/settings/calendars/select?pending="+url.QueryEscape(token), "", err.Error())
+		return
+	}
+	redirectWithFlash(w, r, "/settings", fmt.Sprintf("Connected %d calendar(s) and syncing now!", n), "")
+}

@@ -1,0 +1,250 @@
+package handlers
+
+import (
+	"encoding/json"
+	"io/fs"
+	"net/http"
+	"net/url"
+	"time"
+
+	"famframe/internal/auth"
+	"famframe/internal/calendar"
+	"famframe/internal/chores"
+	"famframe/internal/config"
+	"famframe/internal/lists"
+	"famframe/internal/meals"
+	"famframe/internal/members"
+	"famframe/internal/photos"
+	"famframe/internal/sse"
+	"famframe/internal/weather"
+	"famframe/internal/web/static"
+	"famframe/internal/web/templates"
+
+	"github.com/a-h/templ"
+)
+
+type Server struct {
+	Cfg      *config.Config
+	Auth     *auth.Service
+	Members  *members.Service
+	Calendar *calendar.Service
+	Chores   *chores.Service
+	Meals    *meals.Service
+	Lists    *lists.Service
+	Photos   *photos.Service
+	Weather  *weather.Client
+	Broker   *sse.Broker
+}
+
+func (s *Server) Routes() http.Handler {
+	mux := http.NewServeMux()
+
+	// Healthcheck & Static PWA assets
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	})
+	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static.Files)))
+	// Serve service worker at root scope fallback if needed
+	mux.HandleFunc("GET /manifest.json", func(w http.ResponseWriter, r *http.Request) {
+		b, err := fs.ReadFile(static.Files, "manifest.json")
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/manifest+json")
+		_, _ = w.Write(b)
+	})
+
+	// Public Auth & Kiosk Pairing
+	mux.HandleFunc("GET /setup", s.handleSetupForm)
+	mux.HandleFunc("POST /setup", s.handleSetupSubmit)
+	mux.HandleFunc("GET /login", s.handleLoginForm)
+	mux.HandleFunc("POST /login", s.handleLoginSubmit)
+	mux.HandleFunc("POST /logout", s.handleLogout)
+	mux.HandleFunc("GET /pair", s.handlePairForm)
+	mux.HandleFunc("POST /pair", s.handlePairSubmit)
+
+	// Authenticated routes
+	authed := http.NewServeMux()
+	authed.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/calendar", http.StatusSeeOther)
+	})
+	authed.HandleFunc("GET /pin", s.handlePinForm)
+	authed.HandleFunc("POST /pin", s.handlePinSubmit)
+	authed.HandleFunc("GET /events", s.handleSSE)
+	authed.HandleFunc("GET /api/screensaver", s.handleScreensaverAPI)
+
+	// Calendar
+	authed.HandleFunc("GET /calendar", s.handleCalendar)
+	authed.HandleFunc("GET /calendar/events/new", s.handleEventNewModal)
+	authed.HandleFunc("POST /calendar/events", s.handleEventCreate)
+	authed.HandleFunc("GET /calendar/events/{id}", s.handleEventEditModal)
+	authed.HandleFunc("POST /calendar/events/{id}", s.handleEventUpdate)
+	authed.HandleFunc("POST /calendar/events/{id}/delete", s.handleEventDelete)
+
+	// Chores & Rewards
+	authed.HandleFunc("GET /chores", s.handleChores)
+	authed.HandleFunc("POST /chores", s.handleChoreCreate)
+	authed.HandleFunc("POST /chores/{id}/toggle", s.handleChoreToggle)
+	authed.HandleFunc("POST /chores/{id}/delete", s.handleChoreDelete)
+	authed.HandleFunc("POST /chores/rewards", s.handleRewardCreate)
+	authed.HandleFunc("POST /chores/rewards/{id}/redeem", s.handleRewardRedeem)
+	authed.HandleFunc("POST /chores/rewards/{id}/delete", s.handleRewardDelete)
+
+	// Meals & Recipes
+	authed.HandleFunc("GET /meals", s.handleMeals)
+	authed.HandleFunc("POST /meals/plan", s.handleMealUpsert)
+	authed.HandleFunc("POST /meals/recipes", s.handleRecipeCreate)
+	authed.HandleFunc("POST /meals/recipes/{id}/delete", s.handleRecipeDelete)
+	authed.HandleFunc("POST /meals/recipes/{id}/to-grocery", s.handleRecipeToGrocery)
+
+	// Shared Lists & Shopping Trips
+	authed.HandleFunc("GET /lists", s.handleLists)
+	authed.HandleFunc("POST /lists", s.handleListCreate)
+	authed.HandleFunc("POST /lists/{id}/delete", s.handleListDelete)
+	authed.HandleFunc("POST /lists/{id}/items", s.handleListItemAdd)
+	authed.HandleFunc("POST /lists/{id}/quick-add", s.handleListQuickAdd)
+	authed.HandleFunc("POST /lists/{id}/clear-checked", s.handleListClearChecked)
+	authed.HandleFunc("POST /lists/{id}/complete-trip", s.handleListCompleteTrip)
+	authed.HandleFunc("POST /lists/items/{id}/toggle", s.handleListItemToggle)
+	authed.HandleFunc("POST /lists/items/{id}/delete", s.handleListItemDelete)
+	authed.HandleFunc("POST /lists/trips/{id}/readd-all", s.handleTripReaddAll)
+	authed.HandleFunc("POST /lists/trips/{id}/delete", s.handleTripDelete)
+
+	// Photos
+	authed.HandleFunc("GET /photos", s.handlePhotos)
+	authed.HandleFunc("POST /photos/albums", s.handleAlbumCreate)
+	authed.HandleFunc("POST /photos/albums/{id}/toggle-screensaver", s.handleAlbumToggleScreensaver)
+	authed.HandleFunc("POST /photos/upload", s.handlePhotoUpload)
+	authed.HandleFunc("POST /photos/{id}/delete", s.handlePhotoDelete)
+	authed.HandleFunc("GET /photos/file/{filename}", s.handlePhotoFile)
+
+	// Settings (PIN-protected on Kiosk if Parent PIN is set)
+	authed.HandleFunc("GET /settings", s.requireAdmin(s.handleSettings))
+	authed.HandleFunc("POST /settings/household", s.requireAdmin(s.handleUpdateHousehold))
+	authed.HandleFunc("POST /settings/pin", s.requireAdmin(s.handleUpdatePIN))
+	authed.HandleFunc("POST /settings/members", s.requireAdmin(s.handleMemberCreate))
+	authed.HandleFunc("POST /settings/members/{id}/delete", s.requireAdmin(s.handleMemberDelete))
+	authed.HandleFunc("POST /settings/kiosk/pair-code", s.requireAdmin(s.handleCreatePairCode))
+	authed.HandleFunc("GET /settings/kiosk/qr/{code}", s.requireAdmin(s.handleKioskQR))
+	authed.HandleFunc("POST /settings/kiosk/{id}/revoke", s.requireAdmin(s.handleRevokeKiosk))
+	authed.HandleFunc("POST /settings/users", s.requireAdmin(s.handleUserCreate))
+
+	// Calendar Sync Connections
+	authed.HandleFunc("POST /settings/calendars/ics", s.requireAdmin(s.handleAddICS))
+	authed.HandleFunc("POST /settings/calendars/{id}/update", s.requireAdmin(s.handleUpdateCalendar))
+	authed.HandleFunc("GET /settings/calendars/{id}/subcalendars", s.requireAdmin(s.handleSubCalendarsModal))
+	authed.HandleFunc("POST /settings/calendars/{id}/subcalendars", s.requireAdmin(s.handleAddSubCalendar))
+	authed.HandleFunc("POST /settings/calendars/{id}/sync", s.requireAdmin(s.handleSyncCalendar))
+	authed.HandleFunc("POST /settings/calendars/{id}/delete", s.requireAdmin(s.handleDeleteCalendar))
+	authed.HandleFunc("GET /settings/calendars/google/start", s.requireAdmin(s.handleGoogleOAuthStart))
+	authed.HandleFunc("GET /settings/calendars/google/callback", s.handleGoogleOAuthCallback)
+	authed.HandleFunc("GET /settings/calendars/outlook/start", s.requireAdmin(s.handleOutlookOAuthStart))
+	authed.HandleFunc("GET /settings/calendars/outlook/callback", s.handleOutlookOAuthCallback)
+	authed.HandleFunc("GET /settings/calendars/select", s.requireAdmin(s.handleSelectCalendarsPage))
+	authed.HandleFunc("POST /settings/calendars/select", s.requireAdmin(s.handleSelectCalendarsSubmit))
+
+	mux.Handle("/", s.Auth.RequireAuth(authed))
+	return mux
+}
+
+func (s *Server) render(w http.ResponseWriter, r *http.Request, comp templ.Component) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = comp.Render(r.Context(), w)
+}
+
+func (s *Server) shellProps(r *http.Request, title, activeNav string) (templates.ShellProps, *time.Location) {
+	p := auth.FromContext(r.Context())
+	h, err := s.Auth.GetHousehold(r.Context(), p.HouseholdID)
+	if err != nil {
+		h = &auth.Household{ID: p.HouseholdID, Name: p.HouseholdName, Timezone: p.Timezone}
+	}
+	loc, err := time.LoadLocation(h.Timezone)
+	if err != nil {
+		loc = time.UTC
+	}
+	wx := s.Weather.GetCurrent(r.Context(), h.WeatherLat, h.WeatherLon, h.TempUnit, h.WeatherCity)
+	return templates.ShellProps{
+		Title:     title,
+		ActiveNav: activeNav,
+		Principal: p,
+		Household: h,
+		Weather:   wx,
+		FlashMsg:  r.URL.Query().Get("msg"),
+		FlashErr:  r.URL.Query().Get("err"),
+	}, loc
+}
+
+func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	s.Broker.ServeHousehold(w, r, p.HouseholdID)
+}
+
+func (s *Server) handleScreensaverAPI(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	h, _ := s.Auth.GetHousehold(r.Context(), p.HouseholdID)
+	loc := time.UTC
+	if h != nil {
+		if l, err := time.LoadLocation(h.Timezone); err == nil {
+			loc = l
+		}
+	}
+
+	photoList, _ := s.Photos.ListScreensaverPhotos(r.Context(), p.HouseholdID)
+	type photoItem struct {
+		URL     string `json:"url"`
+		Caption string `json:"caption"`
+	}
+	items := make([]photoItem, 0, len(photoList))
+	for _, ph := range photoList {
+		items = append(items, photoItem{
+			URL:     "/photos/file/" + ph.Filename,
+			Caption: ph.Caption,
+		})
+	}
+
+	resp := map[string]any{
+		"photos": items,
+	}
+	if h != nil {
+		if wx := s.Weather.GetCurrent(r.Context(), h.WeatherLat, h.WeatherLon, h.TempUnit, h.WeatherCity); wx != nil {
+			resp["weather"] = map[string]any{
+				"temp":        wx.Temp,
+				"unit":        wx.Unit,
+				"description": wx.Description,
+				"icon":        wx.Icon,
+			}
+		}
+	}
+	if next := s.Calendar.NextUp(r.Context(), p.HouseholdID); next != nil {
+		when := next.StartAt.In(loc).Format("Mon, Jan 2 · 3:04 PM")
+		if next.AllDay {
+			when = next.StartAt.In(loc).Format("Mon, Jan 2") + " · All Day"
+		}
+		resp["nextEvent"] = map[string]any{
+			"title": next.Title,
+			"when":  when,
+		}
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+func redirectWithFlash(w http.ResponseWriter, r *http.Request, path, msg, errMsg string) {
+	u, err := url.Parse(path)
+	if err != nil {
+		http.Redirect(w, r, path, http.StatusSeeOther)
+		return
+	}
+	q := u.Query()
+	if msg != "" {
+		q.Set("msg", msg)
+	}
+	if errMsg != "" {
+		q.Set("err", errMsg)
+	}
+	u.RawQuery = q.Encode()
+	http.Redirect(w, r, u.String(), http.StatusSeeOther)
+}

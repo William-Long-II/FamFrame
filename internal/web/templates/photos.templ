@@ -1,0 +1,184 @@
+package templates
+
+import "famframe/internal/photos"
+
+type PhotosData struct {
+	Shell         ShellProps
+	Albums        []photos.Album
+	ActiveAlbumID string
+	Photos        []photos.Photo
+}
+
+templ PhotosPage(data PhotosData) {
+	@AppShell(data.Shell) {
+		<div
+			id="photos-board"
+			hx-get={ photosPartialURL(data.ActiveAlbumID) }
+			hx-trigger="ff:photos from:body"
+			hx-swap="outerHTML"
+		>
+			@PhotosBoard(data)
+		</div>
+	}
+}
+
+templ PhotosBoard(data PhotosData) {
+	<div
+		id="photos-board"
+		hx-get={ photosPartialURL(data.ActiveAlbumID) }
+		hx-trigger="ff:photos from:body"
+		hx-swap="outerHTML"
+		class="space-y-4"
+		x-data="{ showAlbumForm: false, fileCount: 0 }"
+		@keydown.escape.window="showAlbumForm = false"
+	>
+		<!-- Toolbar -->
+		<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-surface p-4 rounded-3xl border border-stone-200/75 card-soft">
+			<div>
+				<h1 class="text-xl font-bold tracking-tight text-ink">Family Photo Frame</h1>
+				<p class="text-xs text-ink-muted mt-0.5">Photos in screensaver-enabled albums automatically play when the wall frame is idle.</p>
+			</div>
+			<div class="flex items-center gap-2">
+				<button
+					type="button"
+					@click="showAlbumForm = !showAlbumForm"
+					class="inline-flex items-center gap-1.5 px-4 py-2 rounded-2xl bg-cream hover:bg-cream-dark text-ink font-semibold text-sm cursor-pointer whitespace-nowrap"
+				>
+					@NavIcon("plus", "w-4 h-4")
+					<span>New Album</span>
+				</button>
+				<button
+					type="button"
+					@click="openScreensaver()"
+					class="inline-flex items-center gap-2 px-4 py-2 rounded-2xl bg-brand hover:bg-brand-dark text-white font-semibold text-sm shadow-xs cursor-pointer whitespace-nowrap"
+				>
+					@NavIcon("play", "w-3.5 h-3.5")
+					<span>Start Photo Frame</span>
+				</button>
+			</div>
+		</div>
+
+		<!-- New Album Form -->
+		<div x-show="showAlbumForm" x-cloak class="bg-surface rounded-3xl border border-stone-200/75 p-5 card-soft">
+			<form method="POST" action="/photos/albums" class="flex flex-wrap gap-3 items-end">
+				<div class="flex-1 min-w-[200px]">
+					<label class="block text-xs font-semibold text-ink-muted mb-1">Album Name</label>
+					<input name="name" required placeholder="Summer Vacation, Holidays, Pets..." class="w-full px-4 py-2.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+				</div>
+				<button type="submit" class="px-5 py-2.5 rounded-2xl bg-sage text-white font-semibold text-sm cursor-pointer">Create Album</button>
+			</form>
+		</div>
+
+		<!-- Albums Bar -->
+		<div class="flex items-center gap-2 flex-wrap">
+			<a
+				href="/photos"
+				class={ "shrink-0 px-4 py-2 rounded-2xl text-sm font-semibold border transition whitespace-nowrap",
+					templ.KV("bg-ink text-white border-ink dark:bg-cream-dark dark:text-ink dark:border-brand/60", data.ActiveAlbumID == ""),
+					templ.KV("bg-surface text-ink border-stone-200/75 hover:bg-cream-dark", data.ActiveAlbumID != "") }
+			>
+				All Photos
+			</a>
+			for _, a := range data.Albums {
+				<div class="shrink-0 flex items-center bg-surface rounded-2xl border border-stone-200/75 overflow-hidden">
+					<a
+						href={ templ.SafeURL("/photos?album=" + a.ID) }
+						class={ "px-4 py-2 text-sm font-semibold transition whitespace-nowrap",
+							templ.KV("bg-brand text-white", data.ActiveAlbumID == a.ID),
+							templ.KV("text-ink hover:bg-cream-dark", data.ActiveAlbumID != a.ID) }
+					>
+						{ a.Name } ({ formatInt(a.PhotoCount) })
+					</a>
+					<form method="POST" action={ templ.SafeURL("/photos/albums/" + a.ID + "/toggle-screensaver") }>
+						<button
+							type="submit"
+							class={ "px-3 py-2 text-xs font-semibold border-l border-stone-200/75 cursor-pointer whitespace-nowrap",
+								templ.KV("bg-emerald-50 text-emerald-700", a.InScreensaver),
+								templ.KV("bg-stone-50 text-stone-400", !a.InScreensaver) }
+							title="Toggle inclusion in Photo Frame screensaver"
+						>
+							if a.InScreensaver {
+								Frame On
+							} else {
+								Frame Off
+							}
+						</button>
+					</form>
+				</div>
+			}
+		</div>
+
+		<!-- Multi-Photo Upload Card (uniform h-11 row with clean file count trigger) -->
+		<div class="bg-surface rounded-3xl border border-stone-200/75 p-5 card-soft">
+			<form method="POST" action="/photos/upload" enctype="multipart/form-data" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3.5 items-end">
+				<div class="sm:col-span-2 lg:col-span-4">
+					<label class="block text-xs font-semibold text-ink-muted mb-1.5">Photos (JPEG, PNG, GIF — multiple allowed)</label>
+					<label class="flex items-center gap-3 w-full h-11 px-3 rounded-2xl border border-stone-200 bg-cream/60 hover:bg-cream-dark cursor-pointer transition overflow-hidden">
+						<span class="shrink-0 px-3 py-1 rounded-xl bg-brand/15 text-brand font-semibold text-xs">Choose Files</span>
+						<span class="text-sm text-ink-muted truncate" x-text="fileCount > 0 ? fileCount + ' photo(s) selected' : 'No files chosen'">No files chosen</span>
+						<input
+							type="file"
+							name="photos"
+							accept="image/jpeg,image/png,image/gif"
+							multiple
+							required
+							@change="fileCount = $event.target.files.length"
+							class="sr-only"
+						/>
+					</label>
+				</div>
+				<div class="lg:col-span-3">
+					<label class="block text-xs font-semibold text-ink-muted mb-1.5">Album</label>
+					<select name="album_id" class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm">
+						for _, a := range data.Albums {
+							<option value={ a.ID } selected?={ data.ActiveAlbumID == a.ID }>{ a.Name }</option>
+						}
+					</select>
+				</div>
+				<div class="lg:col-span-3">
+					<label class="block text-xs font-semibold text-ink-muted mb-1.5">Caption (optional)</label>
+					<input name="caption" placeholder="Beach trip, Birthday..." class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+				</div>
+				<div class="sm:col-span-2 lg:col-span-2">
+					<button type="submit" class="w-full h-11 px-4 rounded-2xl bg-sage hover:opacity-90 text-white font-semibold text-sm cursor-pointer whitespace-nowrap transition">Upload</button>
+				</div>
+			</form>
+		</div>
+
+		<!-- Photo Gallery Grid -->
+		if len(data.Photos) == 0 {
+			<div class="bg-surface rounded-3xl border border-stone-200/75 card-soft p-14 text-center space-y-2.5">
+				<div class="w-14 h-14 mx-auto rounded-2xl bg-cream flex items-center justify-center text-ink-muted">
+					@NavIcon("photos", "w-7 h-7")
+				</div>
+				<div class="font-bold text-lg text-ink">No photos uploaded yet</div>
+				<p class="text-sm text-ink-muted max-w-md mx-auto">Upload photos from your phone or computer above — FamFrame automatically resizes them for smooth wall-display playback.</p>
+			</div>
+		} else {
+			<div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3.5">
+				for _, p := range data.Photos {
+					<div class="group relative bg-surface rounded-3xl border border-stone-200/75 overflow-hidden card-soft aspect-[4/3]">
+						<img src={ "/photos/file/" + p.ThumbFilename } alt={ p.Caption } loading="lazy" class="w-full h-full object-cover"/>
+						if p.Caption != "" {
+							<div class="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 to-transparent p-3 text-white text-xs font-semibold truncate">
+								{ p.Caption }
+							</div>
+						}
+						<form method="POST" action={ templ.SafeURL("/photos/" + p.ID + "/delete") } class="absolute top-2.5 right-2.5">
+							<button type="submit" data-confirm-title="Delete Photo?" data-confirm="Permanently delete this photo from your family photo frame?" data-confirm-btn="Delete" class="w-8 h-8 rounded-full bg-black/55 hover:bg-rose-600 text-white flex items-center justify-center cursor-pointer transition" title="Delete photo">
+								@NavIcon("trash", "w-3.5 h-3.5")
+							</button>
+						</form>
+					</div>
+				}
+			</div>
+		}
+	</div>
+}
+
+func photosPartialURL(albumID string) string {
+	if albumID == "" {
+		return "/photos?partial=1"
+	}
+	return "/photos?album=" + albumID + "&partial=1"
+}

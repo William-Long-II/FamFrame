@@ -1,0 +1,42 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-famframe}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-famframe_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-famframe}
+    volumes:
+      - famframe_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-famframe} -d ${POSTGRES_DB:-famframe}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${HOST_PORT:-8805}:8080"
+    environment:
+      PORT: "8080"
+      BASE_URL: ${BASE_URL:-http://localhost:8805}
+      DATABASE_URL: postgres://${POSTGRES_USER:-famframe}:${POSTGRES_PASSWORD:-famframe_dev_password}@db:5432/${POSTGRES_DB:-famframe}?sslmode=disable
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      PHOTOS_DIR: /data/photos
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      MICROSOFT_CLIENT_ID: ${MICROSOFT_CLIENT_ID:-}
+      MICROSOFT_CLIENT_SECRET: ${MICROSOFT_CLIENT_SECRET:-}
+      MICROSOFT_TENANT_ID: ${MICROSOFT_TENANT_ID:-common}
+    volumes:
+      - famframe_photos:/data/photos
+
+volumes:
+  famframe_pgdata:
+  famframe_photos:

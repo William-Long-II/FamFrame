@@ -1,0 +1,379 @@
+package templates
+
+import (
+	"encoding/json"
+	"famframe/internal/auth"
+	"famframe/internal/weather"
+)
+
+type ShellProps struct {
+	Title       string
+	ActiveNav   string // "calendar", "chores", "meals", "lists", "photos", "settings"
+	Principal   *auth.Principal
+	Household   *auth.Household
+	Weather     *weather.Current
+	FlashMsg    string
+	FlashErr    string
+}
+
+func shellAlpineConfig(h *auth.Household, isKiosk bool) string {
+	m := map[string]any{
+		"timezone":               "America/New_York",
+		"screensaverMinutes":     5,
+		"screensaverIntervalSec": 15,
+		"sleepEnabled":           true,
+		"sleepStart":             "21:30",
+		"sleepEnd":               "06:30",
+		"isKiosk":                isKiosk,
+	}
+	if h != nil {
+		m["timezone"] = h.Timezone
+		m["screensaverMinutes"] = h.ScreensaverMinutes
+		m["screensaverIntervalSec"] = h.ScreensaverIntervalSec
+		m["sleepEnabled"] = h.SleepEnabled
+		m["sleepStart"] = h.SleepStart
+		m["sleepEnd"] = h.SleepEnd
+	}
+	b, _ := json.Marshal(m)
+	return "famFrameApp(" + string(b) + ")"
+}
+
+templ BaseHead(title string) {
+	<head>
+		<meta charset="UTF-8"/>
+		<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"/>
+		<meta name="theme-color" content="#D45F43"/>
+		<meta name="apple-mobile-web-app-capable" content="yes"/>
+		<meta name="apple-mobile-web-app-status-bar-style" content="default"/>
+		<meta name="apple-mobile-web-app-title" content="FamFrame"/>
+		<link rel="manifest" href="/static/manifest.json"/>
+		<link rel="icon" href="/static/icons/icon.svg" type="image/svg+xml"/>
+		<link rel="apple-touch-icon" href="/static/icons/icon.svg"/>
+		<link rel="preconnect" href="https://fonts.googleapis.com"/>
+		<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+		<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet"/>
+		<title>{ title } — FamFrame</title>
+		<script>
+			(function(){
+				try {
+					var t = localStorage.getItem('famframe-theme');
+					var dark = t === 'dark' || (!t && window.matchMedia('(prefers-color-scheme: dark)').matches);
+					if (dark) {
+						document.documentElement.classList.add('dark');
+						var m = document.querySelector('meta[name="theme-color"]');
+						if (m) m.setAttribute('content', '#11141A');
+					}
+				} catch (e) {}
+			})();
+		</script>
+		<link rel="stylesheet" href="/static/css/app.css"/>
+		<script src="/static/js/htmx.min.js" defer></script>
+		<script src="/static/js/famframe.js"></script>
+		<script src="/static/js/alpine.min.js" defer></script>
+	</head>
+}
+
+templ AuthPage(title string) {
+	<!DOCTYPE html>
+	<html lang="en">
+		@BaseHead(title)
+		<body class="min-h-screen bg-cream text-ink flex items-center justify-center p-4 sm:p-6">
+			<div class="w-full max-w-md">
+				<div class="flex items-center justify-center gap-3 mb-6">
+					<img src="/static/icons/icon.svg" alt="FamFrame" class="w-12 h-12 rounded-2xl shadow-sm"/>
+					<div>
+						<h1 class="text-2xl font-bold tracking-tight text-ink">FamFrame</h1>
+						<p class="text-xs font-medium text-ink-muted">Family Wall Planner &amp; Photo Frame</p>
+					</div>
+				</div>
+				<div class="bg-surface rounded-3xl card-soft border border-stone-200/75 p-6 sm:p-8">
+					{ children... }
+				</div>
+			</div>
+		</body>
+	</html>
+}
+
+templ AppShell(props ShellProps) {
+	<!DOCTYPE html>
+	<html lang="en">
+		@BaseHead(props.Title)
+		<body
+			class="min-h-screen bg-cream text-ink antialiased select-none"
+			x-data={ shellAlpineConfig(props.Household, props.Principal != nil && props.Principal.IsKiosk) }
+			x-init="init()"
+		>
+			<div class="flex min-h-screen">
+				<!-- Tablet & Wall Display Left Navigation Rail (768px+) -->
+				<aside class="hidden md:flex md:flex-col md:w-20 xl:w-56 bg-surface border-r border-stone-200/75 px-2.5 xl:px-3.5 py-5 justify-between sticky top-0 h-screen shrink-0 z-30">
+					<div class="space-y-6">
+						<a href="/calendar" class="flex items-center justify-center xl:justify-start gap-3 px-1.5">
+							<img src="/static/icons/icon.svg" alt="FamFrame" class="w-10 h-10 rounded-2xl shadow-xs shrink-0"/>
+							<div class="hidden xl:block min-w-0">
+								<div class="font-bold text-base leading-tight truncate text-ink">{ props.Household.Name }</div>
+								<div class="text-xs text-ink-muted flex items-center gap-1.5 mt-0.5">
+									<span class="w-2 h-2 rounded-full transition-colors" :class="sseConnected ? 'bg-emerald-500' : 'bg-stone-300'"></span>
+									<span x-text="sseConnected ? 'Live Sync' : 'Connecting...'">Live Sync</span>
+								</div>
+							</div>
+						</a>
+						<nav class="space-y-1.5">
+							@navItem("/calendar", "Calendar", "calendar", props.ActiveNav == "calendar")
+							@navItem("/chores", "Chores", "chores", props.ActiveNav == "chores")
+							@navItem("/meals", "Meals", "meals", props.ActiveNav == "meals")
+							@navItem("/lists", "Lists", "lists", props.ActiveNav == "lists")
+							@navItem("/photos", "Photos", "photos", props.ActiveNav == "photos")
+							@navItem("/settings", "Settings", "settings", props.ActiveNav == "settings")
+						</nav>
+					</div>
+
+					<div class="space-y-1.5 pt-4 border-t border-stone-100">
+						<button
+							type="button"
+							@click="toggleTheme()"
+							class="w-full flex items-center justify-center xl:justify-start gap-3 px-3 py-3 rounded-2xl text-sm font-semibold text-ink-muted hover:bg-cream hover:text-ink transition cursor-pointer"
+							title="Toggle Light / Dark Mode"
+						>
+							<span x-show="!isDark">@NavIcon("moon", "w-5 h-5 shrink-0")</span>
+							<span x-show="isDark" x-cloak>@NavIcon("sun", "w-5 h-5 shrink-0")</span>
+							<span class="hidden xl:inline" x-text="isDark ? 'Light Mode' : 'Dark Mode'">Dark Mode</span>
+						</button>
+						<button
+							type="button"
+							@click="openScreensaver()"
+							class="w-full flex items-center justify-center xl:justify-start gap-3 px-3 py-3 rounded-2xl text-sm font-semibold text-ink-muted hover:bg-cream hover:text-ink transition cursor-pointer"
+							title="Start Photo Frame Screensaver"
+						>
+							@NavIcon("frame", "w-5 h-5 shrink-0")
+							<span class="hidden xl:inline">Photo Frame</span>
+						</button>
+						<button
+							type="button"
+							@click="toggleFullscreen()"
+							class="w-full flex items-center justify-center xl:justify-start gap-3 px-3 py-3 rounded-2xl text-sm font-semibold text-ink-muted hover:bg-cream hover:text-ink transition cursor-pointer"
+							title="Toggle Fullscreen"
+						>
+							@NavIcon("fullscreen", "w-5 h-5 shrink-0")
+							<span class="hidden xl:inline">Fullscreen</span>
+						</button>
+					</div>
+				</aside>
+
+				<!-- Main Content Column -->
+				<div class="flex-1 flex flex-col min-w-0 pb-24 md:pb-6">
+					<!-- Top Status Bar (Clock, Date, Weather) -->
+					<header class="sticky top-0 z-20 bg-cream/92 backdrop-blur-md border-b border-stone-200/70 px-4 sm:px-6 py-2.5 sm:py-3 flex items-center justify-between gap-3">
+						<div class="flex flex-col sm:flex-row sm:items-baseline sm:gap-3.5 min-w-0">
+							<span class="text-xl sm:text-3xl font-bold tracking-tight text-ink tabular-nums whitespace-nowrap leading-tight" x-text="clockText">--:--</span>
+							<span class="hidden sm:inline text-sm sm:text-base font-medium text-ink-muted whitespace-nowrap" x-text="dateText"></span>
+							<span class="sm:hidden text-[11px] font-semibold text-ink-muted whitespace-nowrap leading-tight mt-0.5" x-text="shortDateText"></span>
+						</div>
+
+						<div class="flex items-center gap-2 sm:gap-2.5 shrink-0">
+							if props.Weather != nil {
+								<div class="flex items-center gap-1.5 sm:gap-2 bg-surface px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-2xl border border-stone-200/75 card-soft text-xs sm:text-sm whitespace-nowrap">
+									<span class="text-base sm:text-lg leading-none">{ props.Weather.Icon }</span>
+									<span class="font-bold text-ink">{ formatInt(props.Weather.Temp) }{ props.Weather.Unit }</span>
+									<span class="hidden sm:inline text-xs text-ink-muted">{ props.Weather.Description }</span>
+								</div>
+							}
+							<button
+								type="button"
+								@click="toggleTheme()"
+								class="inline-flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-surface border border-stone-200/75 text-ink-muted hover:text-brand card-soft transition cursor-pointer"
+								:title="isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'"
+								aria-label="Toggle Light or Dark Mode"
+							>
+								<span x-show="!isDark">@NavIcon("moon", "w-4 h-4 sm:w-5 sm:h-5")</span>
+								<span x-show="isDark" x-cloak>@NavIcon("sun", "w-4 h-4 sm:w-5 sm:h-5")</span>
+							</button>
+							<button
+								type="button"
+								@click="openScreensaver()"
+								class="md:hidden inline-flex items-center justify-center w-9 h-9 rounded-2xl bg-surface border border-stone-200/75 text-ink-muted hover:text-brand card-soft"
+								title="Photo Frame"
+							>
+								@NavIcon("frame", "w-5 h-5")
+							</button>
+							if props.Principal != nil && props.Principal.IsKiosk {
+								<span class="hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-sage/10 text-sage text-xs font-semibold">
+									<span class="w-1.5 h-1.5 rounded-full bg-sage"></span>
+									{ props.Principal.KioskName }
+								</span>
+							}
+						</div>
+					</header>
+
+					<!-- Auto-dismissing Flash Toast -->
+					if props.FlashMsg != "" {
+						<div
+							x-data="{ show: true }"
+							x-init="setTimeout(() => show = false, 4500)"
+							x-show="show"
+							x-transition.opacity.duration.300ms
+							class="mx-4 sm:mx-6 mt-3 px-4 py-2.5 rounded-2xl bg-emerald-50 border border-emerald-200/80 text-emerald-900 text-sm font-medium flex items-center justify-between gap-3"
+						>
+							<span>{ props.FlashMsg }</span>
+							<button type="button" @click="show = false" class="text-emerald-700 hover:text-emerald-950 font-bold text-xs px-1 cursor-pointer">✕</button>
+						</div>
+					}
+					if props.FlashErr != "" {
+						<div
+							x-data="{ show: true }"
+							x-show="show"
+							class="mx-4 sm:mx-6 mt-3 px-4 py-2.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900 text-sm font-medium flex items-center justify-between gap-3"
+						>
+							<span>{ props.FlashErr }</span>
+							<button type="button" @click="show = false" class="text-rose-700 hover:text-rose-950 font-bold text-xs px-1 cursor-pointer">✕</button>
+						</div>
+					}
+
+					<main class="flex-1 px-4 sm:px-6 pt-4 max-w-[1640px] w-full mx-auto">
+						{ children... }
+					</main>
+				</div>
+			</div>
+
+			<!-- Mobile Bottom Navigation Bar (< 768px only) -->
+			<nav class="md:hidden fixed bottom-0 inset-x-0 z-30 bg-surface/95 backdrop-blur-md border-t border-stone-200/80 px-1.5 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] flex items-center justify-around">
+				@mobileNavItem("/calendar", "Calendar", "calendar", props.ActiveNav == "calendar")
+				@mobileNavItem("/chores", "Chores", "chores", props.ActiveNav == "chores")
+				@mobileNavItem("/meals", "Meals", "meals", props.ActiveNav == "meals")
+				@mobileNavItem("/lists", "Lists", "lists", props.ActiveNav == "lists")
+				@mobileNavItem("/photos", "Photos", "photos", props.ActiveNav == "photos")
+				@mobileNavItem("/settings", "Settings", "settings", props.ActiveNav == "settings")
+			</nav>
+
+			<!-- HTMX Modal Mount Point -->
+			<div id="modal-root"></div>
+
+			<!-- Global Themed Confirmation Modal (replaces native JS confirm dialogs) -->
+			<div
+				x-show="confirmModal.open"
+				x-cloak
+				x-transition.opacity.duration.150ms
+				@click.self="cancelConfirm()"
+				class="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+			>
+				<div class="bg-surface rounded-3xl shadow-2xl border border-stone-200/80 w-full max-w-sm p-6 space-y-5">
+					<div class="flex items-start gap-3.5">
+						<div class="w-11 h-11 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center shrink-0">
+							@NavIcon("trash", "w-5 h-5")
+						</div>
+						<div class="min-w-0">
+							<h3 class="text-lg font-bold text-ink leading-snug" x-text="confirmModal.title">Confirm Action</h3>
+							<p class="text-sm text-ink-muted mt-1 leading-relaxed" x-text="confirmModal.message"></p>
+						</div>
+					</div>
+					<div class="flex items-center justify-end gap-2.5 pt-1">
+						<button
+							type="button"
+							@click="cancelConfirm()"
+							class="px-5 py-2.5 rounded-2xl bg-cream hover:bg-cream-dark text-ink font-semibold text-sm transition cursor-pointer"
+						>
+							Cancel
+						</button>
+						<button
+							type="button"
+							@click="proceedConfirm()"
+							class="px-5 py-2.5 rounded-2xl bg-[#E11D48] hover:bg-[#BE123C] text-white font-semibold text-sm shadow-xs transition cursor-pointer"
+							x-text="confirmModal.confirmText"
+						>
+							Delete
+						</button>
+					</div>
+				</div>
+			</div>
+
+			<!-- Full-Screen Ambient Photo Frame Screensaver Overlay -->
+			<div
+				x-show="screensaverOpen"
+				x-cloak
+				x-transition.opacity.duration.500ms
+				@click="closeScreensaver()"
+				class="fixed inset-0 z-50 bg-black flex items-center justify-center overflow-hidden cursor-pointer"
+			>
+				<template x-if="currentPhoto()">
+					<img
+						:key="currentPhoto().url"
+						:src="currentPhoto().url"
+						:alt="currentPhoto().caption || 'Family Photo'"
+						class="w-full h-full object-cover animate-ken-burns"
+					/>
+				</template>
+				<template x-if="!currentPhoto()">
+					<div class="text-center text-white/80 space-y-3 px-6">
+						<div class="text-6xl">🏡</div>
+						<div class="text-2xl font-bold">{ props.Household.Name }</div>
+						<p class="text-sm text-white/60">Upload family photos in the Photos tab to display a slideshow here.</p>
+					</div>
+				</template>
+
+				<div class="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/35 to-transparent p-8 sm:p-12 flex flex-col sm:flex-row sm:items-end justify-between gap-6 text-white">
+					<div>
+						<div class="text-5xl sm:text-7xl font-bold tracking-tight tabular-nums drop-shadow" x-text="clockText"></div>
+						<div class="text-lg sm:text-2xl font-medium text-white/85 mt-1" x-text="dateText"></div>
+						<template x-if="currentPhoto() && currentPhoto().caption">
+							<div class="text-sm text-white/75 mt-2" x-text="currentPhoto().caption"></div>
+						</template>
+					</div>
+					<div class="flex flex-col items-start sm:items-end gap-3">
+						<template x-if="weather">
+							<div class="flex items-center gap-2.5 bg-white/15 backdrop-blur-md px-4 py-2 rounded-2xl text-lg font-semibold">
+								<span class="text-2xl" x-text="weather.icon"></span>
+								<span x-text="weather.temp + weather.unit"></span>
+								<span class="text-white/80 text-sm" x-text="weather.description"></span>
+							</div>
+						</template>
+						<template x-if="nextEvent">
+							<div class="bg-white/15 backdrop-blur-md px-4 py-2.5 rounded-2xl text-sm max-w-sm">
+								<div class="text-[11px] uppercase tracking-wider text-white/70 font-semibold">Up Next</div>
+								<div class="font-bold text-base truncate" x-text="nextEvent.title"></div>
+								<div class="text-white/80 text-xs" x-text="nextEvent.when"></div>
+							</div>
+						</template>
+						<div class="text-xs text-white/50">Tap anywhere to return</div>
+					</div>
+				</div>
+			</div>
+
+			<!-- Night Sleep / Auto-Dim Overlay -->
+			<div
+				x-show="nightDimOpen"
+				x-cloak
+				x-transition.opacity.duration.700ms
+				@click="wakeFromNightDim()"
+				class="fixed inset-0 z-[60] bg-black flex flex-col items-center justify-center text-stone-600 cursor-pointer"
+			>
+				<div class="text-7xl sm:text-8xl font-light tracking-tight tabular-nums" x-text="clockText"></div>
+				<div class="text-lg mt-2 text-stone-700" x-text="dateText"></div>
+				<div class="text-xs mt-8 text-stone-800">Sleep mode · Tap to wake</div>
+			</div>
+		</body>
+	</html>
+}
+
+templ navItem(href, label, icon string, active bool) {
+	<a
+		href={ templ.SafeURL(href) }
+		class={ "flex items-center justify-center xl:justify-start gap-3 px-3 py-3 rounded-2xl font-semibold text-sm transition",
+			templ.KV("bg-brand text-white shadow-sm", active),
+			templ.KV("text-ink-muted hover:bg-cream hover:text-ink", !active) }
+		title={ label }
+	>
+		@NavIcon(icon, "w-5 h-5 shrink-0")
+		<span class="hidden xl:inline">{ label }</span>
+	</a>
+}
+
+templ mobileNavItem(href, label, icon string, active bool) {
+	<a
+		href={ templ.SafeURL(href) }
+		class={ "flex flex-col items-center justify-center py-1.5 px-2 rounded-xl min-w-[52px] transition",
+			templ.KV("text-brand font-bold bg-brand/10", active),
+			templ.KV("text-ink-muted font-medium", !active) }
+	>
+		@NavIcon(icon, "w-5 h-5")
+		<span class="text-[11px] mt-1">{ label }</span>
+	</a>
+}

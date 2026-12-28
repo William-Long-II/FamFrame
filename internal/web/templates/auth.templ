@@ -1,0 +1,151 @@
+package templates
+
+templ SetupPage(errMsg string) {
+	@AuthPage("Welcome Setup") {
+		<h2 class="text-xl font-bold text-ink mb-1">Set up your household</h2>
+		<p class="text-sm text-ink-muted mb-5">Create your family hub and parent admin account.</p>
+		if errMsg != "" {
+			<div class="mb-4 px-4 py-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-sm font-medium">{ errMsg }</div>
+		}
+		<form method="POST" action="/setup" class="space-y-4">
+			<div>
+				<label class="block text-sm font-semibold text-ink mb-1">Household Name</label>
+				<input name="household_name" required placeholder="The Long Family" class="w-full px-4 py-3 rounded-2xl border border-stone-200 bg-cream/60 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand"/>
+			</div>
+			<div>
+				<label class="block text-sm font-semibold text-ink mb-1">Timezone</label>
+				<select name="timezone" class="w-full px-4 py-3 rounded-2xl border border-stone-200 bg-cream/60 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand">
+					<option value="America/New_York">Eastern Time (America/New_York)</option>
+					<option value="America/Chicago">Central Time (America/Chicago)</option>
+					<option value="America/Denver">Mountain Time (America/Denver)</option>
+					<option value="America/Los_Angeles">Pacific Time (America/Los_Angeles)</option>
+					<option value="America/Phoenix">Arizona (America/Phoenix)</option>
+					<option value="Europe/London">London (Europe/London)</option>
+					<option value="UTC">UTC</option>
+				</select>
+			</div>
+			<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+				<div>
+					<label class="block text-sm font-semibold text-ink mb-1">Your Name</label>
+					<input name="name" required placeholder="Will" class="w-full px-4 py-3 rounded-2xl border border-stone-200 bg-cream/60 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand"/>
+				</div>
+				<div>
+					<label class="block text-sm font-semibold text-ink mb-1">Parent PIN (Optional)</label>
+					<input name="pin" type="password" inputmode="numeric" maxlength="8" placeholder="e.g. 1234" class="w-full px-4 py-3 rounded-2xl border border-stone-200 bg-cream/60 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand"/>
+				</div>
+			</div>
+			<div>
+				<label class="block text-sm font-semibold text-ink mb-1">Email</label>
+				<input name="email" type="email" required placeholder="you@example.com" class="w-full px-4 py-3 rounded-2xl border border-stone-200 bg-cream/60 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand"/>
+			</div>
+			<div>
+				<label class="block text-sm font-semibold text-ink mb-1">Password</label>
+				<input name="password" type="password" minlength="6" required placeholder="At least 6 characters" class="w-full px-4 py-3 rounded-2xl border border-stone-200 bg-cream/60 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand"/>
+			</div>
+			<button type="submit" class="w-full py-3.5 px-5 rounded-2xl bg-brand hover:bg-brand-dark text-white font-bold text-base shadow-sm transition cursor-pointer">
+				Create FamFrame Hub
+			</button>
+		</form>
+	}
+}
+
+templ LoginPage(errMsg string) {
+	@AuthPage("Sign In") {
+		<h2 class="text-xl font-bold text-ink mb-1">Sign in to FamFrame</h2>
+		<p class="text-sm text-ink-muted mb-5">Access your family calendar, chores, meals, and lists.</p>
+		if errMsg != "" {
+			<div class="mb-4 px-4 py-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-sm font-medium">{ errMsg }</div>
+		}
+		<form method="POST" action="/login" class="space-y-4">
+			<div>
+				<label class="block text-sm font-semibold text-ink mb-1">Email</label>
+				<input name="email" type="email" required autocomplete="email" class="w-full px-4 py-3 rounded-2xl border border-stone-200 bg-cream/60 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand"/>
+			</div>
+			<div>
+				<label class="block text-sm font-semibold text-ink mb-1">Password</label>
+				<input name="password" type="password" required autocomplete="current-password" class="w-full px-4 py-3 rounded-2xl border border-stone-200 bg-cream/60 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand"/>
+			</div>
+			<button type="submit" class="w-full py-3.5 px-5 rounded-2xl bg-brand hover:bg-brand-dark text-white font-bold text-base shadow-sm transition cursor-pointer">
+				Sign In
+			</button>
+		</form>
+		<div class="mt-6 pt-5 border-t border-stone-100 text-center">
+			<a href="/pair" class="inline-flex items-center gap-2 text-sm font-semibold text-sage hover:underline">
+				📺 Setting up a Wall Display? Pair with 6-digit code
+			</a>
+		</div>
+	}
+}
+
+templ PairKioskPage(prefillCode, errMsg string) {
+	@AuthPage("Pair Wall Frame") {
+		<h2 class="text-xl font-bold text-ink mb-1">Pair Wall Display</h2>
+		if prefillCode != "" && errMsg == "" {
+			<p class="text-sm text-ink-muted mb-5">QR code scanned! Tap <strong>Connect Wall Frame</strong> below to link this screen to your household.</p>
+		} else {
+			<p class="text-sm text-ink-muted mb-5">Enter the 6-digit code generated under Settings → Wall Kiosk Displays on a parent's phone or laptop.</p>
+		}
+		if errMsg != "" {
+			<div class="mb-4 px-4 py-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-sm font-medium">{ errMsg }</div>
+		}
+		<form method="POST" action="/pair" class="space-y-4">
+			<div>
+				<label class="block text-sm font-semibold text-ink mb-1">Pairing Code</label>
+				<input
+					name="code"
+					required
+					maxlength="6"
+					inputmode="numeric"
+					pattern="[0-9]{6}"
+					value={ prefillCode }
+					placeholder="123456"
+					class="w-full px-4 py-4 rounded-2xl border border-stone-200 bg-cream/60 text-center text-3xl font-bold tracking-[0.4em] tabular-nums focus:bg-white focus:outline-none focus:ring-2 focus:ring-sage"
+				/>
+			</div>
+			<button type="submit" class="w-full py-3.5 px-5 rounded-2xl bg-sage hover:opacity-90 text-white font-bold text-base shadow-sm transition cursor-pointer">
+				Connect Wall Frame
+			</button>
+		</form>
+		<div class="mt-5 text-center">
+			<a href="/login" class="text-sm font-medium text-ink-muted hover:text-ink">← Back to normal sign in</a>
+		</div>
+	}
+}
+
+templ PinPromptPage(nextURL, errMsg string) {
+	@AuthPage("Parent PIN") {
+		<div x-data="{ pin: '' }" class="space-y-5">
+			<div class="text-center">
+				<div class="text-4xl mb-2">🔒</div>
+				<h2 class="text-xl font-bold text-ink">Enter Parent PIN</h2>
+				<p class="text-sm text-ink-muted mt-1">Unlocks parent settings on this wall display for 15 minutes.</p>
+			</div>
+			if errMsg != "" {
+				<div class="px-4 py-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-sm font-medium text-center">{ errMsg }</div>
+			}
+			<form method="POST" action="/pin" class="space-y-4">
+				<input type="hidden" name="next" value={ nextURL }/>
+				<input
+					name="pin"
+					type="password"
+					x-model="pin"
+					inputmode="numeric"
+					required
+					class="w-full px-4 py-4 rounded-2xl border border-stone-200 bg-cream/60 text-center text-3xl font-bold tracking-[0.5em]"
+					placeholder="••••"
+				/>
+				<div class="grid grid-cols-3 gap-2.5">
+					for _, d := range []string{"1", "2", "3", "4", "5", "6", "7", "8", "9"} {
+						<button type="button" @click={ "pin += '" + d + "'" } class="py-4 rounded-2xl bg-cream hover:bg-cream-dark text-xl font-bold text-ink transition cursor-pointer">{ d }</button>
+					}
+					<button type="button" @click="pin = ''" class="py-4 rounded-2xl bg-stone-100 hover:bg-stone-200 text-sm font-bold text-ink-muted transition cursor-pointer">Clear</button>
+					<button type="button" @click="pin += '0'" class="py-4 rounded-2xl bg-cream hover:bg-cream-dark text-xl font-bold text-ink transition cursor-pointer">0</button>
+					<button type="submit" class="py-4 rounded-2xl bg-brand hover:bg-brand-dark text-white text-base font-bold transition cursor-pointer">OK</button>
+				</div>
+			</form>
+			<div class="text-center">
+				<a href="/calendar" class="text-sm font-medium text-ink-muted hover:text-ink">Cancel</a>
+			</div>
+		</div>
+	}
+}

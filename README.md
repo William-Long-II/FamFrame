@@ -1,0 +1,213 @@
+# FamFrame
+
+A self-hosted, subscription-free **Digital Family Wall Planner & Ambient Photo Frame** built in **Go + `templ` + HTMX + Alpine.js + Tailwind CSS + PostgreSQL**.
+
+Designed to run on a single Docker host and work seamlessly on wall-mounted touchscreens (old tablets, Fire tablets, Raspberry Pi touch displays, spare monitors) as well as phones and laptops across Android, Windows, ChromeOS, and Apple iOS/iPadOS via Progressive Web App (PWA) install.
+
+---
+
+## Features
+
+- **Unified Family Calendar** — Day, Week, Month, and Agenda views with color-coded member filter pills, recurring local events (`RRULE`), **two-way Google Calendar sync**, **two-way Microsoft Outlook (Graph) sync** (with post-login calendar picker & sub-calendar support), and **`.ics` feed subscriptions** (Apple iCloud, school calendars, sports schedules).
+- **Chore Chart & Star Rewards** — Side-by-side member columns with live progress bars, daily/weekday/weekend/one-off schedules, animated tap-to-complete stars, and a parent-managed **Reward Store** with star redemption history.
+- **Weekly Meal Planner & Recipes** — 7-day Breakfast, Lunch, Dinner, and Snack board with saved family recipes and 1-tap **"Add Ingredients to Grocery List"**.
+- **Multi-Store Shared Lists & Shopping Trips** — Grocery, Store-specific (*Costco*, *Target*, *Aldi*, etc.), Family To-Do, Packing, and custom lists synced live via Server-Sent Events (SSE), with **Complete Shopping Trip**, **Past Trips** history, **1-tap Frequent Staples**, and **Copy List**.
+- **Ambient Photo Frame Screensaver** — Multi-photo upload with pure-Go automatic resizing & thumbnails, album controls, idle-triggered Ken Burns slideshow with **Clock + Local Weather (Open-Meteo, no API key required) + "Up Next" Event** overlay, and **Night Auto-Dim** sleep hours.
+- **Wall Kiosk Mode & Parent PIN** — Pair wall displays in seconds by scanning a **server-generated QR code** (with 6-digit fallback code & direct link), Screen Wake Lock, optional 4–8 digit Parent PIN protection on Settings, and per-device **Light / Dark Mode**.
+
+---
+
+## Architecture & Stack
+
+| Component | Technology |
+| :--- | :--- |
+| Backend | Go 1.24+ (`net/http` stdlib router, background sync goroutines, SSE broker) |
+| Templates & UI | `templ` + HTMX + Alpine.js (vendored locally) + Tailwind CSS v4 |
+| Database | PostgreSQL 16 (`pgx/v5`, embedded SQL auto-migrations on startup) |
+| Security | Argon2id password/PIN hashing, AES-256-GCM encryption at rest for OAuth tokens, `HttpOnly` cookies |
+| Weather | Open-Meteo (zero API key required, server-side 15-minute cache) |
+| Deployment | Single multi-stage Alpine Docker image + `postgres:16-alpine` |
+
+---
+
+## Self-Hosting Installation Guide (Docker Compose)
+
+### Prerequisites
+- A Linux VPS, Raspberry Pi, NAS, or PC with **Docker** and **Docker Compose** installed.
+- *(Recommended for mobile access & OAuth sync)* A domain or subdomain (e.g., `famframe.yourdomain.com`) pointed at your server with HTTPS via **Caddy**, **Nginx**, or **Traefik**.
+
+### 1. Clone the Repository
+
+```bash
+git clone https://github.com/William-Long-II/FamFrame.git
+cd FamFrame
+```
+
+*(For a production Linux server, `/opt/famframe` is a clean location.)*
+
+### 2. Configure `.env`
+
+Copy the example environment file and generate a 32-byte encryption key:
+
+```bash
+cp .env.example .env
+openssl rand -hex 32
+```
+
+Edit `.env` with your production values:
+
+```dotenv
+# Public URL used for QR pairing links and OAuth callbacks (no trailing slash)
+BASE_URL=https://famframe.yourdomain.com
+HOST_PORT=8805
+
+# PostgreSQL credentials
+POSTGRES_USER=famframe
+POSTGRES_PASSWORD=replace_with_strong_password
+POSTGRES_DB=famframe
+
+# 64-character hex string (output of `openssl rand -hex 32`)
+APP_ENCRYPTION_KEY=replace_with_64_hex_chars
+
+# Set to true when serving behind HTTPS
+COOKIE_SECURE=true
+
+# Optional: Google Calendar Two-Way Sync (one-time server setup)
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+
+# Optional: Microsoft Outlook Two-Way Sync (one-time server setup)
+MICROSOFT_CLIENT_ID=
+MICROSOFT_CLIENT_SECRET=
+MICROSOFT_TENANT_ID=common
+```
+
+### 3. Build and Start the Stack
+
+```bash
+docker compose up -d --build
+```
+
+FamFrame will wait for PostgreSQL to become healthy, automatically apply all SQL migrations on startup, and listen on `127.0.0.1:8805` (configurable via `HOST_PORT`).
+
+Verify it's healthy:
+
+```bash
+curl http://127.0.0.1:8805/healthz
+# ok
+```
+
+### 4. Reverse Proxy with Automatic HTTPS (Caddy Example)
+
+Add a block to `/etc/caddy/Caddyfile`:
+
+```caddyfile
+famframe.yourdomain.com {
+    reverse_proxy 127.0.0.1:8805
+}
+```
+
+Reload Caddy:
+
+```bash
+sudo systemctl reload caddy
+```
+
+*(Caddy automatically provisions and renews TLS certificates and supports SSE streams out of the box. If using Nginx, ensure `proxy_buffering off;` and `proxy_http_version 1.1;` are set on `/events` for live SSE sync.)*
+
+### 5. First-Run Setup
+1. Open `https://famframe.yourdomain.com` in your browser.
+2. Complete the 30-second **First-Run Setup** to create your household, parent admin account, and optional Parent PIN.
+3. Open **Settings** to:
+   - Add your **Family Members** (names, colors, avatar emojis).
+   - Set your **Weather City**, screensaver idle timer, and night sleep hours.
+   - Connect Google, Outlook, or `.ics` calendars.
+   - Click **Generate Pairing QR & Code** to link your wall-mounted display.
+
+---
+
+## Setting Up a Wall Display (Kiosk Mode)
+
+1. Open **Settings → Wall Kiosk Displays** on your phone or laptop and click **Generate Pairing QR & Code**.
+2. Scan the QR code with your wall tablet's camera (or open `https://famframe.yourdomain.com/pair` and type the 6-digit code), then tap **Connect Wall Frame**.
+3. Install as a fullscreen app:
+   - **Android / Fire Tablet:** Chrome menu → *Add to Home screen* (or use **Fully Kiosk Browser** for true always-on wall mounting).
+   - **iPad / iPhone:** Safari Share button → *Add to Home Screen*.
+   - **Raspberry Pi / Mini PC:** Launch Chromium in kiosk mode:
+     ```bash
+     chromium-browser --kiosk --noerrdialogs --disable-infobars https://famframe.yourdomain.com/calendar
+     ```
+
+---
+
+## Calendar Sync Setup (One-Time Server Admin Setup)
+
+Once you configure OAuth credentials in `.env`, **no family member ever touches developer consoles or redirect URIs**—they simply click **Connect Google** or **Connect Outlook** in Settings, sign in, and pick which calendars to sync.
+
+### Google Calendar (Two-Way Sync)
+1. Go to [Google Cloud Console](https://console.cloud.google.com/) and create a project.
+2. Enable the **Google Calendar API**.
+3. Configure the **OAuth Consent Screen** (External → Testing mode; add your family's Gmail addresses under **Test users** so no public app verification is needed).
+4. Create an **OAuth Client ID** (Application type: *Web application*) with Authorized Redirect URI:
+   ```text
+   https://famframe.yourdomain.com/settings/calendars/google/callback
+   ```
+5. Put `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `.env` and restart: `docker compose up -d app`.
+
+### Microsoft Outlook (Two-Way Sync via Microsoft Graph)
+1. Go to [Microsoft Entra Admin Center](https://entra.microsoft.com/) → **App registrations** → **New registration**.
+2. Supported account types: **Accounts in any organizational directory and personal Microsoft accounts** (`common`).
+3. Add Redirect URI (Platform: *Web*):
+   ```text
+   https://famframe.yourdomain.com/settings/calendars/outlook/callback
+   ```
+4. Under **API permissions**, add Delegated permissions: `User.Read`, `Calendars.ReadWrite`, `offline_access`.
+5. Under **Certificates & secrets**, create a Client Secret and put `MICROSOFT_CLIENT_ID` and `MICROSOFT_CLIENT_SECRET` in `.env`, then restart: `docker compose up -d app`.
+
+### Apple iCloud / School / Sports Calendars (`.ics` Feeds)
+No OAuth keys required—just paste any public or shared `https://` or `webcal://` `.ics` URL directly under **Settings → Calendar Sync**.
+
+---
+
+## Updating & Backups
+
+### Updating to the Latest Version
+```bash
+git pull
+docker compose up -d --build
+```
+Database migrations run automatically on startup.
+
+### Backing Up Data
+FamFrame stores all state in two Docker volumes: `famframe_pgdata` (PostgreSQL) and `famframe_photos` (uploaded family photos).
+
+```bash
+# Backup PostgreSQL database
+docker compose exec -T db pg_dump -U famframe famframe > famframe_backup_$(date +%F).sql
+
+# Backup uploaded photos volume
+docker run --rm -v famframe_famframe_photos:/data -v $(pwd):/backup alpine \
+  tar czf /backup/famframe_photos_$(date +%F).tar.gz -C /data .
+```
+
+---
+
+## Local Development
+
+### Prerequisites
+- Go 1.24+
+- [`templ`](https://templ.guide/) (`go install github.com/a-h/templ/cmd/templ@latest`)
+- Node.js 20+ (only for building Tailwind CSS)
+- PostgreSQL 16 (or run `docker compose up -d db`)
+
+### Run Locally
+```bash
+cp .env.example .env
+npm install
+templ generate
+npm run css:build
+go test ./...
+go run ./cmd/famframe
+```
+
+On Windows PowerShell, you can also use `./dev.ps1` (or `./dev.ps1 -BuildOnly`).

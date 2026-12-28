@@ -1,0 +1,12 @@
+{
+  "name": "famframe-assets",
+  "private": true,
+  "scripts": {
+    "css:build": "tailwindcss -i ./web/input.css -o ./internal/web/static/css/app.css --minify",
+    "css:watch": "tailwindcss -i ./web/input.css -o ./internal/web/static/css/app.css --watch"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "^4.1.0",
+    "tailwindcss": "^4.1.0"
+  }
+}

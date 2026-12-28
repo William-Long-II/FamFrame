@@ -1,0 +1,542 @@
+package templates
+
+import (
+	"famframe/internal/auth"
+	"famframe/internal/calendar"
+	"famframe/internal/members"
+)
+
+type SettingsData struct {
+	Shell             ShellProps
+	Members           []members.Member
+	Connections       []calendar.Connection
+	KioskDevices      []auth.KioskDevice
+	NewPairingCode    *auth.PairingCode
+	PairingURL        string
+	GoogleConfigured  bool
+	OutlookConfigured bool
+	BaseURL           string
+}
+
+type SubCalendarsModalData struct {
+	Connection calendar.Connection
+	Calendars  []calendar.RemoteCalendar
+	Members    []members.Member
+	ErrMsg     string
+}
+
+type SelectCalendarsData struct {
+	Shell   ShellProps
+	Pending calendar.PendingOAuth
+	Members []members.Member
+}
+
+templ SettingsPage(data SettingsData) {
+	@AppShell(data.Shell) {
+		<div class="space-y-5 max-w-5xl mx-auto">
+			<div class="flex items-center justify-between gap-3">
+				<div>
+					<h1 class="text-xl sm:text-2xl font-bold tracking-tight text-ink">Household &amp; Wall Settings</h1>
+					<p class="text-sm text-ink-muted">Manage family profiles, two-way calendar sync, wall kiosk displays, and screensaver preferences.</p>
+				</div>
+				if !data.Shell.Principal.IsKiosk {
+					<form method="POST" action="/logout">
+						<button type="submit" class="px-4 py-2 rounded-2xl bg-surface border border-stone-200/80 hover:bg-rose-50 hover:text-rose-700 font-semibold text-sm cursor-pointer whitespace-nowrap card-soft">
+							Sign Out
+						</button>
+					</form>
+				}
+			</div>
+
+			<!-- 1. Calendar Sync (Google, Outlook, .ics / Apple) -->
+			<section class="bg-surface rounded-3xl border border-stone-200/75 p-5 sm:p-6 card-soft space-y-5">
+				<div>
+					<h2 class="text-lg font-bold text-ink">Calendar Sync (Google, Outlook &amp; .ics)</h2>
+					<p class="text-sm text-ink-muted">Two-way sync with Google Calendar and Microsoft Outlook, plus read-only .ics feeds for Apple iCloud, schools, and sports teams.</p>
+				</div>
+
+				<div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+					<div class="p-4 rounded-2xl bg-cream/70 border border-stone-200/60 flex items-center justify-between gap-3">
+						<div>
+							<div class="font-bold text-ink text-sm sm:text-base">Google Calendar</div>
+							<div class="text-xs text-ink-muted">Two-way sync (create, edit, delete)</div>
+						</div>
+						if data.GoogleConfigured {
+							<a href="/settings/calendars/google/start" class="px-4 py-2 rounded-xl bg-[#4285F4] hover:opacity-90 text-white font-semibold text-sm shrink-0">
+								Connect Google
+							</a>
+						} else {
+							<span class="px-3 py-1.5 rounded-xl bg-amber-100 text-amber-900 text-xs font-semibold shrink-0" title="Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in .env">
+								Add OAuth Env
+							</span>
+						}
+					</div>
+
+					<div class="p-4 rounded-2xl bg-cream/70 border border-stone-200/60 flex items-center justify-between gap-3">
+						<div>
+							<div class="font-bold text-ink text-sm sm:text-base">Microsoft Outlook</div>
+							<div class="text-xs text-ink-muted">Two-way sync via Microsoft Graph</div>
+						</div>
+						if data.OutlookConfigured {
+							<a href="/settings/calendars/outlook/start" class="px-4 py-2 rounded-xl bg-[#0078D4] hover:opacity-90 text-white font-semibold text-sm shrink-0">
+								Connect Outlook
+							</a>
+						} else {
+							<span class="px-3 py-1.5 rounded-xl bg-amber-100 text-amber-900 text-xs font-semibold shrink-0" title="Set MICROSOFT_CLIENT_ID and MICROSOFT_CLIENT_SECRET in .env">
+								Add OAuth Env
+							</span>
+						}
+					</div>
+				</div>
+
+				if !data.GoogleConfigured || !data.OutlookConfigured {
+					<details class="text-xs text-ink-muted bg-cream/80 rounded-2xl p-3.5 border border-stone-200/60">
+						<summary class="font-semibold text-ink cursor-pointer select-none">Server Admin Setup: One-time Google &amp; Outlook OAuth Guide</summary>
+						<div class="mt-2.5 space-y-1.5 leading-relaxed">
+							<p>Configure your OAuth keys once in <code class="px-1.5 py-0.5 rounded bg-surface border border-stone-200">.env</code> — after that, any family member simply clicks Connect and signs in.</p>
+							<div>Google Redirect URI: <code class="px-1.5 py-0.5 rounded bg-surface border border-stone-200">{ data.BaseURL }/settings/calendars/google/callback</code></div>
+							<div>Outlook Redirect URI: <code class="px-1.5 py-0.5 rounded bg-surface border border-stone-200">{ data.BaseURL }/settings/calendars/outlook/callback</code></div>
+						</div>
+					</details>
+				}
+
+				<!-- Add .ics Feed -->
+				<form method="POST" action="/settings/calendars/ics" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end pt-3 border-t border-stone-100">
+					<div class="lg:col-span-3">
+						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Feed Name</label>
+						<input name="name" required placeholder="iCloud, School..." class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+					</div>
+					<div class="lg:col-span-4">
+						<label class="block text-xs font-semibold text-ink-muted mb-1.5">.ics / webcal:// URL</label>
+						<input name="ics_url" required placeholder="https://... or webcal://..." class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+					</div>
+					<div class="lg:col-span-2">
+						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Member</label>
+						<select name="member_id" class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm">
+							<option value="">Family</option>
+							for _, m := range data.Members {
+								<option value={ m.ID }>{ m.Name }</option>
+							}
+						</select>
+					</div>
+					<div class="lg:col-span-1">
+						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Color</label>
+						<input name="color" type="color" value="#6366F1" class="w-full h-11 rounded-2xl border border-stone-200 bg-cream/60 p-1 cursor-pointer"/>
+					</div>
+					<div class="sm:col-span-2 lg:col-span-2">
+						<button type="submit" class="w-full h-11 px-4 rounded-2xl bg-sage hover:opacity-90 text-white font-semibold text-sm cursor-pointer whitespace-nowrap transition">Add .ics Feed</button>
+					</div>
+				</form>
+
+				if len(data.Connections) > 0 {
+					<div class="divide-y divide-stone-100 pt-2">
+						for _, c := range data.Connections {
+							<div class="py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+								<div class="flex items-center gap-3 min-w-0">
+									<span class="w-3.5 h-3.5 rounded-full shrink-0" style={ "background-color:" + c.Color }></span>
+									<div class="min-w-0">
+										<div class="font-bold text-sm text-ink flex items-center gap-2 flex-wrap">
+											<span class="truncate">{ c.Name }</span>
+											<span class="px-2 py-0.5 rounded-lg bg-cream text-[10px] font-bold uppercase text-ink-muted">{ c.Provider }</span>
+											if c.ReadOnly {
+												<span class="px-2 py-0.5 rounded-lg bg-stone-100 text-[10px] font-semibold text-ink-muted">Read-only</span>
+											}
+										</div>
+										<div class="text-xs text-ink-muted mt-0.5">
+											if c.LastSyncedAt != nil {
+												Last synced { c.LastSyncedAt.Format("Jan 2, 3:04 PM") }
+											} else {
+												Pending first sync
+											}
+											if c.LastError != "" {
+												<span class="text-rose-600 font-semibold"> · Error: { c.LastError }</span>
+											}
+										</div>
+									</div>
+								</div>
+
+								<div class="flex flex-wrap items-center gap-2 shrink-0">
+									<form method="POST" action={ templ.SafeURL("/settings/calendars/" + c.ID + "/update") } class="flex items-center gap-1.5">
+										<select name="member_id" class="px-2.5 py-1.5 rounded-xl border border-stone-200 bg-cream/60 text-xs font-medium">
+											<option value="">Everyone</option>
+											for _, m := range data.Members {
+												<option value={ m.ID } selected?={ c.MemberID != nil && *c.MemberID == m.ID }>{ m.AvatarEmoji } { m.Name }</option>
+											}
+										</select>
+										<input name="color" type="color" value={ c.Color } class="w-8 h-8 rounded-lg border border-stone-200 bg-cream/60 p-0.5 cursor-pointer" title="Calendar color"/>
+										<button type="submit" class="px-2.5 py-1.5 rounded-xl bg-cream hover:bg-cream-dark text-xs font-semibold text-ink cursor-pointer">Save</button>
+									</form>
+
+									if c.Provider == "google" || c.Provider == "outlook" {
+										<button
+											type="button"
+											hx-get={ "/settings/calendars/" + c.ID + "/subcalendars" }
+											hx-target="#modal-root"
+											hx-swap="innerHTML"
+											class="px-3 py-1.5 rounded-xl bg-sage/12 hover:bg-sage/20 text-xs font-semibold text-sage cursor-pointer whitespace-nowrap"
+										>
+											+ Sub-calendars
+										</button>
+									}
+
+									<form method="POST" action={ templ.SafeURL("/settings/calendars/" + c.ID + "/sync") }>
+										<button type="submit" class="px-3 py-1.5 rounded-xl bg-cream hover:bg-cream-dark text-xs font-semibold text-ink cursor-pointer">Sync</button>
+									</form>
+									<form method="POST" action={ templ.SafeURL("/settings/calendars/" + c.ID + "/delete") }>
+										<button type="submit" data-confirm-title="Disconnect Calendar?" data-confirm="Disconnect this calendar and remove its synced events from FamFrame?" data-confirm-btn="Disconnect" class="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-xs font-semibold text-rose-700 cursor-pointer">Remove</button>
+									</form>
+								</div>
+							</div>
+						}
+					</div>
+				}
+			</section>
+
+			<!-- 2. Family Members -->
+			<section class="bg-surface rounded-3xl border border-stone-200/75 p-5 sm:p-6 card-soft space-y-5">
+				<div>
+					<h2 class="text-lg font-bold text-ink">Family Members</h2>
+					<p class="text-sm text-ink-muted">Color-coded profiles for calendar filtering, chore columns, and star rewards.</p>
+				</div>
+
+				<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+					for _, m := range data.Members {
+						<div class="p-3.5 rounded-2xl bg-cream/70 border border-stone-200/60 flex items-center justify-between gap-2">
+							<div class="flex items-center gap-2.5 min-w-0">
+								<span class="w-10 h-10 rounded-xl flex items-center justify-center text-xl bg-white shadow-xs shrink-0" style={ "border: 2px solid " + m.Color }>{ m.AvatarEmoji }</span>
+								<div class="min-w-0">
+									<div class="font-bold text-sm text-ink truncate">{ m.Name }</div>
+									<div class="text-xs text-ink-muted capitalize">{ m.Role } · ★ { formatInt(m.StarBalance) }</div>
+								</div>
+							</div>
+							if len(data.Members) > 1 {
+								<form method="POST" action={ templ.SafeURL("/settings/members/" + m.ID + "/delete") }>
+									<button type="submit" data-confirm-title="Remove Member?" data-confirm="Remove this family member profile and their assigned chores?" data-confirm-btn="Remove" class="w-8 h-8 rounded-xl text-stone-300 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center cursor-pointer">
+										@NavIcon("trash", "w-4 h-4")
+									</button>
+								</form>
+							}
+						</div>
+					}
+				</div>
+
+				<form method="POST" action="/settings/members" class="flex flex-wrap gap-3 items-end pt-3 border-t border-stone-100">
+					<div class="flex-1 min-w-[180px]">
+						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Name</label>
+						<input name="name" required placeholder="Alex, Maya, Sam..." class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+					</div>
+					<div class="w-32">
+						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Role</label>
+						<select name="role" class="w-full h-11 px-3 rounded-2xl border border-stone-200 bg-cream/60 text-sm">
+							<option value="kid">Kid</option>
+							<option value="parent">Parent</option>
+						</select>
+					</div>
+					<div class="w-14 shrink-0">
+						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Emoji</label>
+						@EmojiPicker("avatar_emoji", "🦊", []string{"🦊", "🦖", "🦋", "🌻", "🌟", "🦁", "🐼", "🦄", "🐶", "🐱", "🚀", "⚽"})
+					</div>
+					<div class="w-16 shrink-0">
+						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Color</label>
+						<input name="color" type="color" value="#3B82F6" class="w-full h-11 rounded-2xl border border-stone-200 bg-cream/60 p-1 cursor-pointer"/>
+					</div>
+					<button type="submit" class="h-11 px-5 rounded-2xl bg-brand hover:bg-brand-dark text-white font-semibold text-sm cursor-pointer whitespace-nowrap transition">Add Member</button>
+				</form>
+			</section>
+
+			<!-- 3. Wall Kiosk Devices -->
+			<section id="kiosk" class="bg-surface rounded-3xl border border-stone-200/75 p-5 sm:p-6 card-soft space-y-4">
+				<div>
+					<h2 class="text-lg font-bold text-ink">Wall Kiosk Displays</h2>
+					<p class="text-sm text-ink-muted">Scan a QR code or enter a 6-digit code on a wall-mounted tablet or touchscreen so it stays logged in automatically.</p>
+				</div>
+
+				if data.NewPairingCode != nil {
+					<div
+						x-data={ "{ copied: false, url: " + jsQuote(data.PairingURL) + " }" }
+						class="p-5 rounded-3xl bg-emerald-50 border border-emerald-200 flex flex-col md:flex-row items-center gap-6"
+					>
+						<div class="shrink-0 p-3 rounded-2xl shadow-sm border border-stone-200" style="background-color:#FFFFFF">
+							<img src={ "/settings/kiosk/qr/" + data.NewPairingCode.Code } alt="Scan QR code to pair wall display" class="w-44 h-44 rounded-lg block"/>
+						</div>
+						<div class="flex-1 min-w-0 space-y-3 text-center md:text-left">
+							<div>
+								<div class="text-xs font-bold uppercase tracking-wider text-emerald-700">Scan to Pair · Valid 15 min</div>
+								<div class="text-base font-bold text-emerald-900 mt-0.5">
+									Point your tablet or phone camera at this QR code to connect <span>{ data.NewPairingCode.DeviceName }</span>.
+								</div>
+							</div>
+							<div class="flex flex-col sm:flex-row items-center gap-3 pt-1">
+								<div class="px-4 py-2.5 rounded-2xl bg-surface border border-emerald-200/80 text-center">
+									<div class="text-[10px] font-bold uppercase tracking-wider text-ink-muted">Fallback 6-Digit Code</div>
+									<div class="text-2xl font-bold tracking-[0.25em] text-emerald-800 tabular-nums mt-0.5">{ data.NewPairingCode.Code }</div>
+								</div>
+								<div class="flex-1 min-w-0 text-xs text-emerald-900 space-y-1.5">
+									<div>
+										Or open <code class="px-2 py-0.5 rounded-lg bg-surface border border-emerald-200/80 font-semibold text-ink">{ data.BaseURL }/pair</code> and enter the code above.
+									</div>
+									<div>
+										<button
+											type="button"
+											@click="navigator.clipboard?.writeText(url); copied = true; setTimeout(() => copied = false, 2500)"
+											class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sage text-white font-semibold text-xs cursor-pointer hover:opacity-90 transition"
+										>
+											<span x-text="copied ? 'Copied Direct Link ✓' : 'Copy Direct Pairing Link'">Copy Direct Pairing Link</span>
+										</button>
+									</div>
+								</div>
+							</div>
+						</div>
+					</div>
+				}
+
+				<form method="POST" action="/settings/kiosk/pair-code" class="flex flex-wrap gap-2.5 items-end">
+					<div class="flex-1 min-w-[200px]">
+						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Display Name</label>
+						<input name="device_name" value="Kitchen Wall Frame" class="w-full h-11 px-4 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+					</div>
+					<button type="submit" class="h-11 px-5 rounded-2xl bg-sage hover:opacity-90 text-white font-semibold text-sm cursor-pointer whitespace-nowrap transition">Generate Pairing QR &amp; Code</button>
+				</form>
+
+				if len(data.KioskDevices) > 0 {
+					<div class="divide-y divide-stone-100 pt-2">
+						for _, d := range data.KioskDevices {
+							<div class="py-2.5 flex items-center justify-between text-sm">
+								<div>
+									<span class="font-bold text-ink">{ d.Name }</span>
+									<span class="text-xs text-ink-muted ml-2">Last active { d.LastSeenAt.Format("Jan 2, 3:04 PM") }</span>
+								</div>
+								<form method="POST" action={ templ.SafeURL("/settings/kiosk/" + d.ID + "/revoke") }>
+									<button type="submit" data-confirm-title="Revoke Wall Display?" data-confirm="Disconnect this wall display? You'll need to pair it again to reconnect." data-confirm-btn="Revoke" class="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold cursor-pointer">Revoke</button>
+								</form>
+							</div>
+						}
+					</div>
+				}
+			</section>
+
+			<!-- 4. Household, Weather, Screensaver & Sleep Settings -->
+			<section class="bg-surface rounded-3xl border border-stone-200/75 p-5 sm:p-6 card-soft space-y-5">
+				<h2 class="text-lg font-bold text-ink">Display, Weather &amp; Sleep Schedule</h2>
+				<form method="POST" action="/settings/household" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+					<div>
+						<label class="block text-xs font-semibold text-ink-muted mb-1">Household Name</label>
+						<input name="name" required value={ data.Shell.Household.Name } class="w-full px-4 py-2.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+					</div>
+					<div>
+						<label class="block text-xs font-semibold text-ink-muted mb-1">Timezone</label>
+						<select name="timezone" class="w-full px-4 py-2.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm">
+							for _, tz := range []string{"America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles", "America/Phoenix", "Europe/London", "UTC"} {
+								<option value={ tz } selected?={ data.Shell.Household.Timezone == tz }>{ tz }</option>
+							}
+						</select>
+					</div>
+					<div>
+						<label class="block text-xs font-semibold text-ink-muted mb-1">Weather City (Open-Meteo, no API key needed)</label>
+						<input name="weather_city" value={ data.Shell.Household.WeatherCity } placeholder="e.g. Orlando, Austin, Seattle..." class="w-full px-4 py-2.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+					</div>
+					<div>
+						<label class="block text-xs font-semibold text-ink-muted mb-1">Temperature Unit</label>
+						<select name="temp_unit" class="w-full px-4 py-2.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm">
+							<option value="fahrenheit" selected?={ data.Shell.Household.TempUnit != "celsius" }>Fahrenheit (°F)</option>
+							<option value="celsius" selected?={ data.Shell.Household.TempUnit == "celsius" }>Celsius (°C)</option>
+						</select>
+					</div>
+					<div>
+						<label class="block text-xs font-semibold text-ink-muted mb-1">Photo Screensaver Idle Minutes (0 = off)</label>
+						<input name="screensaver_minutes" type="number" min="0" max="120" value={ formatInt(data.Shell.Household.ScreensaverMinutes) } class="w-full px-4 py-2.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+					</div>
+					<div>
+						<label class="block text-xs font-semibold text-ink-muted mb-1">Photo Slide Interval (seconds)</label>
+						<input name="screensaver_interval_sec" type="number" min="5" max="300" value={ formatInt(data.Shell.Household.ScreensaverIntervalSec) } class="w-full px-4 py-2.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+					</div>
+					<div class="sm:col-span-2 flex flex-wrap items-center gap-4 pt-1">
+						<label class="inline-flex items-center gap-2 text-sm font-semibold text-ink cursor-pointer">
+							<input type="checkbox" name="sleep_enabled" value="1" checked?={ data.Shell.Household.SleepEnabled } class="w-5 h-5 rounded accent-brand"/>
+							Auto-dim wall display at night
+						</label>
+						<div class="flex items-center gap-2 text-sm">
+							<span class="text-ink-muted font-medium">From</span>
+							<input type="time" name="sleep_start" value={ data.Shell.Household.SleepStart } class="px-3 py-1.5 rounded-xl border border-stone-200 bg-cream/60"/>
+							<span class="text-ink-muted font-medium">to</span>
+							<input type="time" name="sleep_end" value={ data.Shell.Household.SleepEnd } class="px-3 py-1.5 rounded-xl border border-stone-200 bg-cream/60"/>
+						</div>
+					</div>
+					<div class="sm:col-span-2 flex justify-end">
+						<button type="submit" class="px-6 py-2.5 rounded-2xl bg-brand hover:bg-brand-dark text-white font-semibold text-sm cursor-pointer">Save Display Settings</button>
+					</div>
+				</form>
+
+				<form method="POST" action="/settings/pin" class="flex flex-wrap gap-3 items-end pt-4 border-t border-stone-100">
+					<div class="flex-1 min-w-[200px]">
+						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Parent PIN for Wall Display (leave blank to disable PIN lock)</label>
+						<input name="pin" type="password" inputmode="numeric" maxlength="8" placeholder="4–8 digits" class="w-full h-11 px-4 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+					</div>
+					<button type="submit" class="h-11 px-5 rounded-2xl bg-cream hover:bg-cream-dark border border-stone-200 text-ink font-semibold text-sm cursor-pointer transition whitespace-nowrap">Update PIN</button>
+				</form>
+			</section>
+
+			<!-- 5. Add Another Adult / Parent Login -->
+			<section class="bg-surface rounded-3xl border border-stone-200/75 p-5 sm:p-6 card-soft space-y-4">
+				<div>
+					<h2 class="text-lg font-bold text-ink">Add Family Login Account</h2>
+					<p class="text-sm text-ink-muted">Give another parent or teen their own email/password to sign in on their phone.</p>
+				</div>
+				<form method="POST" action="/settings/users" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+					<div class="lg:col-span-3">
+						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Name</label>
+						<input name="name" required placeholder="Sarah" class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+					</div>
+					<div class="lg:col-span-3">
+						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Email</label>
+						<input name="email" type="email" required placeholder="sarah@example.com" class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+					</div>
+					<div class="lg:col-span-2">
+						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Password</label>
+						<input name="password" type="password" minlength="6" required placeholder="6+ chars" class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+					</div>
+					<div class="lg:col-span-2">
+						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Role</label>
+						<select name="role" class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm">
+							<option value="parent">Parent</option>
+							<option value="member">Member</option>
+						</select>
+					</div>
+					<div class="sm:col-span-2 lg:col-span-2">
+						<button type="submit" class="w-full h-11 px-4 rounded-2xl bg-sage hover:opacity-90 text-white font-semibold text-sm cursor-pointer whitespace-nowrap transition">Add Login</button>
+					</div>
+				</form>
+			</section>
+		</div>
+	}
+}
+
+templ SubCalendarsModal(data SubCalendarsModalData) {
+	<div
+		class="fixed inset-0 z-40 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+		@click.self="document.getElementById('modal-root').innerHTML = ''"
+		@keydown.escape.window="document.getElementById('modal-root').innerHTML = ''"
+	>
+		<div class="bg-surface rounded-3xl shadow-2xl border border-stone-200/80 w-full max-w-lg max-h-[85vh] overflow-y-auto p-6 space-y-4">
+			<div class="flex items-center justify-between gap-3">
+				<div>
+					<h3 class="text-lg font-bold text-ink">Add Sub-Calendars</h3>
+					<p class="text-xs text-ink-muted">Choose additional calendars from { data.Connection.AccountEmail } (e.g., Family, Work, Kids).</p>
+				</div>
+				<button type="button" onclick="document.getElementById('modal-root').innerHTML = ''" class="w-9 h-9 rounded-xl bg-cream hover:bg-cream-dark font-bold text-ink-muted cursor-pointer">✕</button>
+			</div>
+
+			if data.ErrMsg != "" {
+				<div class="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">{ data.ErrMsg }</div>
+			} else if len(data.Calendars) == 0 {
+				<p class="text-sm text-ink-muted py-4 text-center">No additional calendars found on this account.</p>
+			} else {
+				<div class="space-y-2.5">
+					for _, rc := range data.Calendars {
+						<form method="POST" action={ templ.SafeURL("/settings/calendars/" + data.Connection.ID + "/subcalendars") } class="p-3.5 rounded-2xl bg-cream/65 border border-stone-200/60 space-y-2.5">
+							<input type="hidden" name="external_calendar_id" value={ rc.ID }/>
+							<input type="hidden" name="name" value={ rc.Name }/>
+							if rc.ReadOnly {
+								<input type="hidden" name="read_only" value="1"/>
+							}
+							<div class="flex items-center justify-between gap-2">
+								<div class="flex items-center gap-2 min-w-0">
+									<span class="w-3 h-3 rounded-full shrink-0" style={ "background-color:" + rc.Color }></span>
+									<span class="font-bold text-sm text-ink truncate">{ rc.Name }</span>
+									if rc.Primary {
+										<span class="px-2 py-0.5 rounded-lg bg-surface text-[10px] font-bold uppercase text-ink-muted">Primary</span>
+									}
+									if rc.ReadOnly {
+										<span class="px-2 py-0.5 rounded-lg bg-surface text-[10px] font-semibold text-ink-muted">Read-only</span>
+									}
+								</div>
+							</div>
+							<div class="flex items-center gap-2">
+								<select name="member_id" class="flex-1 px-3 py-1.5 rounded-xl border border-stone-200 bg-surface text-xs font-medium">
+									<option value="">Everyone / Family</option>
+									for _, m := range data.Members {
+										<option value={ m.ID }>{ m.AvatarEmoji } { m.Name }</option>
+									}
+								</select>
+								<input name="color" type="color" value={ rc.Color } class="w-9 h-8 rounded-lg border border-stone-200 bg-surface p-0.5 cursor-pointer"/>
+								<button type="submit" class="px-3.5 py-1.5 rounded-xl bg-sage hover:opacity-90 text-white font-semibold text-xs cursor-pointer whitespace-nowrap">+ Add</button>
+							</div>
+						</form>
+					}
+				</div>
+			}
+		</div>
+	</div>
+}
+
+templ SelectCalendarsPage(data SelectCalendarsData) {
+	@AppShell(data.Shell) {
+		<div class="max-w-3xl mx-auto space-y-5">
+			<div class="bg-surface rounded-3xl border border-stone-200/75 p-6 card-soft space-y-5">
+				<div>
+					<div class="text-xs font-bold uppercase tracking-wider text-sage">{ data.Pending.Provider } Connected</div>
+					<h1 class="text-xl sm:text-2xl font-bold tracking-tight text-ink mt-1">Choose Calendars to Sync</h1>
+					<p class="text-sm text-ink-muted mt-1">
+						Signed in as <strong class="text-ink">{ data.Pending.AccountEmail }</strong>. Select only the calendar(s) you want on your family board and assign each one a member and color.
+					</p>
+				</div>
+
+				<form method="POST" action="/settings/calendars/select" class="space-y-3">
+					<input type="hidden" name="pending" value={ data.Pending.Token }/>
+					for i, rc := range data.Pending.Calendars {
+						<div class="p-4 rounded-2xl bg-cream/65 border border-stone-200/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+							<label class="flex items-center gap-3 cursor-pointer min-w-0 flex-1">
+								<input
+									type="checkbox"
+									name="selected"
+									value={ formatInt(i) }
+									checked?={ shouldPrecheckCalendar(rc, len(data.Pending.Calendars)) }
+									class="w-5 h-5 rounded accent-brand shrink-0"
+								/>
+								<span class="w-3.5 h-3.5 rounded-full shrink-0" style={ "background-color:" + rc.Color }></span>
+								<div class="min-w-0">
+									<div class="font-bold text-sm text-ink flex items-center gap-2 flex-wrap">
+										<span class="truncate">{ rc.Name }</span>
+										if rc.Primary {
+											<span class="px-2 py-0.5 rounded-lg bg-surface border border-stone-200/70 text-[10px] font-bold uppercase text-ink-muted">Primary</span>
+										}
+										if rc.ReadOnly {
+											<span class="px-2 py-0.5 rounded-lg bg-surface border border-stone-200/70 text-[10px] font-semibold text-ink-muted">Read-only</span>
+										} else {
+											<span class="px-2 py-0.5 rounded-lg bg-sage/12 text-[10px] font-semibold text-sage">Two-way</span>
+										}
+									</div>
+								</div>
+							</label>
+
+							<div class="flex items-center gap-2 shrink-0 pl-8 sm:pl-0">
+								<select name={ "member_" + formatInt(i) } class="px-3 py-2 rounded-xl border border-stone-200 bg-surface text-xs font-medium">
+									<option value="">Everyone / Family</option>
+									for _, m := range data.Members {
+										<option value={ m.ID }>{ m.AvatarEmoji } { m.Name }</option>
+									}
+								</select>
+								<input name={ "color_" + formatInt(i) } type="color" value={ rc.Color } class="w-9 h-9 rounded-xl border border-stone-200 bg-surface p-0.5 cursor-pointer" title="Color"/>
+							</div>
+						</div>
+					}
+
+					<div class="flex items-center justify-between pt-3 border-t border-stone-100">
+						<a href="/settings" class="px-4 py-2.5 rounded-2xl bg-cream hover:bg-cream-dark text-ink-muted font-semibold text-sm">Cancel</a>
+						<button type="submit" class="px-6 py-2.5 rounded-2xl bg-brand hover:bg-brand-dark text-white font-semibold text-sm shadow-xs cursor-pointer">
+							Connect Selected Calendars
+						</button>
+					</div>
+				</form>
+			</div>
+		</div>
+	}
+}
+
+func shouldPrecheckCalendar(rc calendar.RemoteCalendar, total int) bool {
+	if total == 1 {
+		return true
+	}
+	name := rc.Name
+	return name == "Family" || name == "family"
+}

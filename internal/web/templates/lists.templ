@@ -1,0 +1,504 @@
+package templates
+
+import (
+	"famframe/internal/lists"
+	"strings"
+	"time"
+)
+
+type ListsData struct {
+	Shell      ShellProps
+	Lists      []lists.List
+	ActiveList *lists.List
+	Items      []lists.Item
+	Trips      []lists.Trip
+	Staples    []lists.Staple
+	Loc        *time.Location
+}
+
+func checkedCount(items []lists.Item) int {
+	n := 0
+	for _, it := range items {
+		if it.Checked {
+			n++
+		}
+	}
+	return n
+}
+
+func uncheckedCount(items []lists.Item) int {
+	return len(items) - checkedCount(items)
+}
+
+func plainUncheckedText(items []lists.Item) string {
+	var lines []string
+	for _, it := range items {
+		if !it.Checked {
+			if it.Category != "" {
+				lines = append(lines, "- "+it.Text+" ("+it.Category+")")
+			} else {
+				lines = append(lines, "- "+it.Text)
+			}
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+templ ListsPage(data ListsData) {
+	@AppShell(data.Shell) {
+		<div
+			id="lists-board"
+			hx-get={ listsPartialURL(data.ActiveList) }
+			hx-trigger="ff:lists from:body"
+			hx-swap="outerHTML"
+		>
+			@ListsBoard(data)
+		</div>
+	}
+}
+
+templ ListsBoard(data ListsData) {
+	<div
+		id="lists-board"
+		hx-get={ listsPartialURL(data.ActiveList) }
+		hx-trigger="ff:lists from:body"
+		hx-swap="outerHTML"
+		class="space-y-4 max-w-4xl mx-auto"
+		x-data="{ showNewList: false, showCompleteTrip: false, copiedList: false }"
+		@keydown.escape.window="showNewList = false; showCompleteTrip = false"
+	>
+		<!-- List Selector Tabs -->
+		<div class="flex items-center justify-between gap-2.5 flex-wrap">
+			<div class="flex items-center gap-2 flex-wrap">
+				for _, l := range data.Lists {
+					<a
+						href={ templ.SafeURL("/lists?list=" + l.ID) }
+						class={ "shrink-0 flex items-center gap-2 px-4 py-2.5 rounded-2xl font-semibold text-sm border transition whitespace-nowrap",
+							templ.KV("bg-brand text-white border-brand shadow-xs", data.ActiveList != nil && data.ActiveList.ID == l.ID),
+							templ.KV("bg-surface text-ink border-stone-200/75 hover:bg-cream-dark", data.ActiveList == nil || data.ActiveList.ID != l.ID) }
+					>
+						<span>{ l.Icon }</span>
+						<span>{ l.Name }</span>
+						if l.Unchecked > 0 {
+							<span class={ "px-2 py-0.5 rounded-full text-xs font-bold",
+								templ.KV("bg-white/25 text-white", data.ActiveList != nil && data.ActiveList.ID == l.ID),
+								templ.KV("bg-cream text-ink-muted", data.ActiveList == nil || data.ActiveList.ID != l.ID) }>
+								{ formatInt(l.Unchecked) }
+							</span>
+						}
+					</a>
+				}
+			</div>
+			<button
+				type="button"
+				@click="showNewList = !showNewList"
+				class="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-surface border border-stone-200/75 hover:bg-cream-dark text-ink font-semibold text-sm cursor-pointer whitespace-nowrap card-soft transition"
+			>
+				<span x-show="!showNewList" class="inline-flex items-center gap-1.5">@NavIcon("plus", "w-4 h-4") <span>New List</span></span>
+				<span x-show="showNewList" x-cloak>✕ Close</span>
+			</button>
+		</div>
+
+		<!-- New List / Store List Form -->
+		<div x-show="showNewList" x-cloak class="bg-surface rounded-3xl border border-stone-200/75 p-5 card-soft space-y-3">
+			<div class="flex items-center justify-between gap-2 flex-wrap">
+				<h3 class="font-bold text-ink text-base">Create a New List or Store</h3>
+				<span class="text-xs text-ink-muted">Shopping lists get Complete Trip, Past Trips &amp; Staples</span>
+			</div>
+			<form method="POST" action="/lists" class="flex flex-wrap gap-3 items-end">
+				<div class="flex-1 min-w-[200px]">
+					<label class="block text-xs font-semibold text-ink-muted mb-1.5">List / Store Name</label>
+					<input name="name" required placeholder="Costco, Target, Aldi, Publix, Hardware..." class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+				</div>
+				<div class="w-44">
+					<label class="block text-xs font-semibold text-ink-muted mb-1.5">List Type</label>
+					<select name="kind" class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm">
+						<option value="grocery" selected>Shopping / Store</option>
+						<option value="todo">To-Do List</option>
+						<option value="packing">Packing List</option>
+						<option value="custom">General List</option>
+					</select>
+				</div>
+				<div class="w-14 shrink-0">
+					<label class="block text-xs font-semibold text-ink-muted mb-1.5">Icon</label>
+					@EmojiPicker("icon", "🛒", []string{"🛒", "🏪", "🎯", "📦", "🥬", "🥩", "🧰", "💊", "✅", "🧳", "🏠", "📝"})
+				</div>
+				<button type="submit" class="h-11 px-5 rounded-2xl bg-sage hover:opacity-90 text-white font-semibold text-sm cursor-pointer whitespace-nowrap transition">Create</button>
+			</form>
+		</div>
+
+		if data.ActiveList != nil {
+			<div class="bg-surface rounded-3xl border border-stone-200/75 p-5 sm:p-6 card-soft space-y-5">
+				<!-- Active List Header -->
+				<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+					<div class="flex items-center gap-2.5 min-w-0">
+						<h1 class="text-xl sm:text-2xl font-bold tracking-tight text-ink flex items-center gap-2.5 truncate">
+							<span>{ data.ActiveList.Icon }</span>
+							<span class="truncate">{ data.ActiveList.Name }</span>
+						</h1>
+						if data.ActiveList.Kind == "grocery" {
+							<span class="shrink-0 px-2.5 py-0.5 rounded-full bg-sage/12 text-sage text-[11px] font-bold uppercase tracking-wider">Store</span>
+						}
+					</div>
+
+					<div class="flex items-center gap-2 flex-wrap">
+						if uncheckedCount(data.Items) > 0 {
+							<button
+								type="button"
+								@click={ "navigator.clipboard?.writeText(" + jsQuote(plainUncheckedText(data.Items)) + "); copiedList = true; setTimeout(() => copiedList = false, 2200)" }
+								class="px-3.5 py-2 rounded-xl bg-cream hover:bg-cream-dark text-xs font-semibold text-ink-muted hover:text-ink cursor-pointer transition whitespace-nowrap"
+								title="Copy remaining items for delivery apps or texting"
+							>
+								<span x-text="copiedList ? 'Copied ✓' : 'Copy List'">Copy List</span>
+							</button>
+						}
+
+						if data.ActiveList.Kind == "grocery" {
+							if len(data.Items) > 0 {
+								<button
+									type="button"
+									@click="showCompleteTrip = true"
+									class={ "px-4 py-2 rounded-xl text-xs sm:text-sm font-bold cursor-pointer transition whitespace-nowrap",
+										templ.KV("bg-sage text-white shadow-xs hover:opacity-90", checkedCount(data.Items) > 0),
+										templ.KV("bg-sage/15 text-sage hover:bg-sage/25", checkedCount(data.Items) == 0) }
+								>
+									if checkedCount(data.Items) > 0 {
+										✓ Complete Trip ({ formatInt(checkedCount(data.Items)) })
+									} else {
+										✓ Complete Trip
+									}
+								</button>
+							}
+						} else if checkedCount(data.Items) > 0 {
+							<form method="POST" action={ templ.SafeURL("/lists/" + data.ActiveList.ID + "/clear-checked") }>
+								<button type="submit" class="px-3.5 py-2 rounded-xl bg-brand/10 hover:bg-brand/20 text-xs font-bold text-brand cursor-pointer transition whitespace-nowrap">
+									Clear { formatInt(checkedCount(data.Items)) } Checked
+								</button>
+							</form>
+						}
+
+						if len(data.Lists) > 1 {
+							<form method="POST" action={ templ.SafeURL("/lists/" + data.ActiveList.ID + "/delete") }>
+								<button
+									type="submit"
+									data-confirm-title="Delete List?"
+									data-confirm="Delete this entire list along with its items and past shopping trips?"
+									data-confirm-btn="Delete List"
+									class="w-8 h-8 rounded-xl text-stone-300 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center cursor-pointer transition"
+									title="Delete list"
+								>
+									@NavIcon("trash", "w-4 h-4")
+								</button>
+							</form>
+						}
+					</div>
+				</div>
+
+				<!-- Quick-Add Item Bar -->
+				<form
+					hx-post={ "/lists/" + data.ActiveList.ID + "/items" }
+					hx-target="#lists-board"
+					hx-swap="outerHTML"
+					class="flex flex-col sm:flex-row gap-2.5"
+				>
+					<input
+						name="text"
+						required
+						placeholder="Add an item (e.g. Milk, Eggs)..."
+						class="flex-1 h-11 px-4 rounded-2xl border border-stone-200 bg-cream/60 focus:bg-white text-sm sm:text-base"
+					/>
+					<div
+						class="relative sm:w-48"
+						x-data="{ open: false, cat: '' }"
+						@click.outside="open = false"
+					>
+						<input
+							name="category"
+							x-model="cat"
+							@focus="open = true"
+							@keydown.escape="open = false"
+							autocomplete="off"
+							placeholder="Category (optional)"
+							class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 focus:bg-white text-sm"
+						/>
+						<div
+							x-show="open"
+							x-cloak
+							x-transition.opacity.duration.120ms
+							class="absolute left-0 right-0 top-full mt-1.5 z-30 bg-surface border border-stone-200 rounded-2xl shadow-xl p-1.5 space-y-0.5 max-h-56 overflow-y-auto"
+						>
+							for _, sug := range listCategorySuggestions(data.ActiveList.Kind) {
+								<button
+									type="button"
+									x-show={ "cat === '' || " + jsQuote(sug) + ".toLowerCase().includes(cat.toLowerCase())" }
+									@click={ "cat = " + jsQuote(sug) + "; open = false" }
+									class="w-full text-left px-3 py-2 rounded-xl text-sm font-medium text-ink hover:bg-cream-dark transition cursor-pointer"
+								>
+									{ sug }
+								</button>
+							}
+						</div>
+					</div>
+					<button type="submit" class="h-11 px-6 rounded-2xl bg-brand hover:bg-brand-dark text-white font-semibold text-sm sm:text-base shadow-xs cursor-pointer whitespace-nowrap transition">
+						Add Item
+					</button>
+				</form>
+
+				<!-- Auto-learned Frequent Staples Quick-Add Chips -->
+				if data.ActiveList.Kind == "grocery" && len(data.Staples) > 0 {
+					<div class="flex items-center gap-2 flex-wrap pt-1">
+						<span class="text-[11px] font-bold uppercase tracking-wider text-ink-muted mr-1">Frequent:</span>
+						for _, st := range data.Staples {
+							<form
+								hx-post={ "/lists/" + data.ActiveList.ID + "/quick-add" }
+								hx-target="#lists-board"
+								hx-swap="outerHTML"
+								class="inline"
+							>
+								<input type="hidden" name="text" value={ st.Text }/>
+								<input type="hidden" name="category" value={ st.Category }/>
+								<button
+									type="submit"
+									class="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-cream hover:bg-cream-dark border border-stone-200/75 text-xs font-semibold text-ink transition cursor-pointer"
+								>
+									<span class="text-sage font-bold">+</span>
+									<span>{ st.Text }</span>
+								</button>
+							</form>
+						}
+					</div>
+				}
+
+				<!-- Active Items List -->
+				if len(data.Items) == 0 {
+					<div class="text-center py-12 space-y-2">
+						<div class="text-4xl">{ data.ActiveList.Icon }</div>
+						<div class="font-bold text-ink">All caught up!</div>
+						<p class="text-sm text-ink-muted">
+							if data.ActiveList.Kind == "grocery" {
+								Add items above, tap a Frequent staple, or re-add items from Past Trips below.
+							} else {
+								Add items here or from any phone — they sync live to your wall frame.
+							}
+						</p>
+					</div>
+				} else {
+					<div class="space-y-2">
+						for _, it := range data.Items {
+							<div class={ "flex items-center justify-between gap-3 p-3.5 rounded-2xl border transition",
+								templ.KV("bg-stone-50/90 border-stone-100 opacity-65", it.Checked),
+								templ.KV("bg-cream/60 hover:bg-cream border-stone-200/60", !it.Checked) }>
+								<button
+									type="button"
+									hx-post={ "/lists/items/" + it.ID + "/toggle" }
+									hx-target="#lists-board"
+									hx-swap="outerHTML"
+									class="flex-1 flex items-center gap-3.5 text-left cursor-pointer min-w-0"
+								>
+									<span class={ "w-7 h-7 rounded-xl flex items-center justify-center font-bold text-sm shrink-0 transition",
+										templ.KV("bg-sage text-white", it.Checked),
+										templ.KV("bg-white border-2 border-stone-300", !it.Checked) }>
+										if it.Checked {
+											✓
+										}
+									</span>
+									<span class={ "text-base font-semibold truncate",
+										templ.KV("line-through text-ink-muted", it.Checked),
+										templ.KV("text-ink", !it.Checked) }>
+										{ it.Text }
+									</span>
+									if it.Category != "" {
+										<span class="shrink-0 px-2.5 py-0.5 rounded-full bg-surface border border-stone-200/80 text-xs font-medium text-ink-muted">
+											{ it.Category }
+										</span>
+									}
+								</button>
+								<button
+									type="button"
+									hx-post={ "/lists/items/" + it.ID + "/delete" }
+									hx-target="#lists-board"
+									hx-swap="outerHTML"
+									class="w-9 h-9 rounded-xl text-stone-300 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center cursor-pointer transition shrink-0"
+									title="Remove item"
+								>
+									@NavIcon("trash", "w-4 h-4")
+								</button>
+							</div>
+						}
+					</div>
+				}
+			</div>
+
+			<!-- Collapsible Past Shopping Trips History -->
+			if data.ActiveList.Kind == "grocery" && len(data.Trips) > 0 {
+				<section class="bg-surface rounded-3xl border border-stone-200/75 p-5 sm:p-6 card-soft space-y-3">
+					<div class="flex items-center justify-between">
+						<div>
+							<h2 class="text-base sm:text-lg font-bold text-ink">Past Shopping Trips</h2>
+							<p class="text-xs text-ink-muted">Tap any past item to add it straight back to your active list.</p>
+						</div>
+						<span class="text-xs font-semibold text-ink-muted">{ formatInt(len(data.Trips)) } recent</span>
+					</div>
+
+					<div class="space-y-2.5">
+						for i, tr := range data.Trips {
+							<div
+								x-data={ tripExpandState(i == 0) }
+								class="rounded-2xl border border-stone-200/70 bg-cream/45 overflow-hidden"
+							>
+								<div class="px-4 py-3 flex items-center justify-between gap-3">
+									<button
+										type="button"
+										@click="open = !open"
+										class="flex-1 flex items-center gap-3 text-left cursor-pointer min-w-0"
+									>
+										<span class="text-xs font-bold text-ink-muted transition-transform duration-150" :class="open ? 'rotate-90' : ''">▸</span>
+										<div class="min-w-0">
+											<div class="font-bold text-sm text-ink truncate">{ tr.Label }</div>
+											<div class="text-xs text-ink-muted">
+												{ tr.CompletedAt.In(data.Loc).Format("Mon, Jan 2 · 3:04 PM") } · { formatInt(tr.ItemCount) } items
+											</div>
+										</div>
+									</button>
+									<div class="flex items-center gap-1.5 shrink-0">
+										<form method="POST" action={ templ.SafeURL("/lists/trips/" + tr.ID + "/readd-all") }>
+											<button type="submit" class="px-3 py-1.5 rounded-xl bg-sage/12 hover:bg-sage/20 text-sage text-xs font-semibold cursor-pointer whitespace-nowrap">
+												+ Re-add All
+											</button>
+										</form>
+										<form method="POST" action={ templ.SafeURL("/lists/trips/" + tr.ID + "/delete") }>
+											<button
+												type="submit"
+												data-confirm-title="Delete Past Trip?"
+												data-confirm="Remove this shopping trip from your history?"
+												data-confirm-btn="Delete"
+												class="w-8 h-8 rounded-xl text-stone-300 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center cursor-pointer"
+												title="Delete trip"
+											>
+												@NavIcon("trash", "w-3.5 h-3.5")
+											</button>
+										</form>
+									</div>
+								</div>
+
+								<div x-show="open" x-cloak class="px-4 pb-3.5 pt-1 border-t border-stone-200/50 flex flex-wrap gap-2">
+									for _, ti := range tr.Items {
+										<form
+											hx-post={ "/lists/" + data.ActiveList.ID + "/quick-add" }
+											hx-target="#lists-board"
+											hx-swap="outerHTML"
+											class="inline"
+										>
+											<input type="hidden" name="text" value={ ti.Text }/>
+											<input type="hidden" name="category" value={ ti.Category }/>
+											<button
+												type="submit"
+												class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface hover:bg-cream-dark border border-stone-200/75 text-xs font-semibold text-ink transition cursor-pointer"
+												title="Add back to active list"
+											>
+												<span class="text-sage font-bold">+</span>
+												<span>{ ti.Text }</span>
+												if ti.Category != "" {
+													<span class="text-[10px] text-ink-muted">· { ti.Category }</span>
+												}
+											</button>
+										</form>
+									}
+								</div>
+							</div>
+						}
+					</div>
+				</section>
+			}
+
+			<!-- Complete Shopping Trip Modal -->
+			if data.ActiveList.Kind == "grocery" {
+				<div
+					x-show="showCompleteTrip"
+					x-cloak
+					x-data={ completeTripModalState(checkedCount(data.Items), uncheckedCount(data.Items)) }
+					class="fixed inset-0 z-40 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+					@click.self="showCompleteTrip = false"
+				>
+					<div class="bg-surface rounded-3xl shadow-2xl border border-stone-200/80 w-full max-w-md p-6 space-y-5">
+						<div class="flex items-center justify-between">
+							<h3 class="text-lg font-bold text-ink">Complete Shopping Trip</h3>
+							<button type="button" @click="showCompleteTrip = false" class="w-9 h-9 rounded-xl bg-cream hover:bg-cream-dark font-bold text-ink-muted cursor-pointer transition">✕</button>
+						</div>
+
+						<div class="p-3.5 rounded-2xl bg-cream/70 border border-stone-200/60 text-sm space-y-1">
+							<div class="font-semibold text-ink" x-text="clearAll ? (checked + unchecked) + ' item(s) will be archived to Past Trips and cleared.' : checked + ' checked item(s) will be archived to Past Trips.'"></div>
+							<div class="text-xs text-ink-muted" x-show="!clearAll && unchecked > 0" x-text="unchecked + ' unchecked item(s) will stay on your list for next time.'"></div>
+							<div class="text-xs text-ink-muted" x-show="clearAll" x-cloak>Your active list will be cleared for a fresh start.</div>
+						</div>
+
+						<form method="POST" action={ templ.SafeURL("/lists/" + data.ActiveList.ID + "/complete-trip") } class="space-y-4">
+							<div>
+								<label class="block text-xs font-semibold text-ink-muted mb-1.5">Trip Label / Store Note</label>
+								<input
+									name="label"
+									value={ data.ActiveList.Name + " Run" }
+									placeholder="Weekly Run, Costco, Target..."
+									class="w-full h-11 px-4 rounded-2xl border border-stone-200 bg-cream/60 text-sm"
+								/>
+							</div>
+
+							if uncheckedCount(data.Items) > 0 {
+								<label class="flex items-center gap-2.5 text-sm font-medium text-ink cursor-pointer">
+									<input
+										type="checkbox"
+										name="clear_all"
+										value="1"
+										x-model="clearAll"
+										class="w-5 h-5 rounded accent-brand"
+									/>
+									<span>Also archive &amp; clear the { formatInt(uncheckedCount(data.Items)) } unchecked item(s)</span>
+								</label>
+							}
+
+							<div class="flex justify-end gap-2 pt-1">
+								<button type="button" @click="showCompleteTrip = false" class="px-4 py-2.5 rounded-2xl bg-cream hover:bg-cream-dark text-ink-muted font-semibold text-sm cursor-pointer">Cancel</button>
+								<button type="submit" class="px-5 py-2.5 rounded-2xl bg-sage hover:opacity-90 text-white font-semibold text-sm cursor-pointer">
+									Finish &amp; Archive Trip
+								</button>
+							</div>
+						</form>
+					</div>
+				</div>
+			}
+		}
+	</div>
+}
+
+func completeTripModalState(checked, unchecked int) string {
+	clearDefault := "false"
+	if checked == 0 {
+		clearDefault = "true"
+	}
+	return "{ checked: " + formatInt(checked) + ", unchecked: " + formatInt(unchecked) + ", clearAll: " + clearDefault + " }"
+}
+
+func tripExpandState(expanded bool) string {
+	if expanded {
+		return "{ open: true }"
+	}
+	return "{ open: false }"
+}
+
+func listCategorySuggestions(kind string) []string {
+	switch kind {
+	case "todo":
+		return []string{"Home", "Errands", "Kids", "Maintenance", "Finance", "Calls"}
+	case "packing":
+		return []string{"Clothes", "Toiletries", "Tech", "Documents", "Kids", "Snacks"}
+	default:
+		return []string{"Produce", "Dairy", "Bakery", "Meat", "Pantry", "Frozen", "Household"}
+	}
+}
+
+func listsPartialURL(active *lists.List) string {
+	if active == nil {
+		return "/lists?partial=1"
+	}
+	return "/lists?list=" + active.ID + "&partial=1"
+}
