@@ -7,6 +7,7 @@ type PhotosData struct {
 	Albums        []photos.Album
 	ActiveAlbumID string
 	Photos        []photos.Photo
+	Sync          photos.SyncConfig
 	CanAdmin      bool
 }
 
@@ -30,8 +31,8 @@ templ PhotosBoard(data PhotosData) {
 		hx-trigger="ff:photos from:body"
 		hx-swap="outerHTML"
 		class="space-y-4"
-		x-data="{ showAlbumForm: false, showSlideSettings: false, fileCount: 0, lightbox: { open: false, url: '', caption: '' } }"
-		@keydown.escape.window="showAlbumForm = false; showSlideSettings = false; lightbox.open = false"
+		x-data="{ showAlbumForm: false, showSlideSettings: false, showSyncPanel: false, fileCount: 0, lightbox: { open: false, url: '', caption: '' } }"
+		@keydown.escape.window="showAlbumForm = false; showSlideSettings = false; showSyncPanel = false; lightbox.open = false"
 	>
 		<!-- Toolbar -->
 		<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-surface p-4 rounded-3xl border border-stone-200/75 card-soft">
@@ -49,7 +50,19 @@ templ PhotosBoard(data PhotosData) {
 				if data.CanAdmin {
 					<button
 						type="button"
-						@click="showSlideSettings = !showSlideSettings; if (showSlideSettings) showAlbumForm = false"
+						@click="showSyncPanel = !showSyncPanel; if (showSyncPanel) { showSlideSettings = false; showAlbumForm = false }"
+						:class="showSyncPanel ? 'bg-brand text-white' : 'bg-cream hover:bg-cream-dark text-ink'"
+						class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl font-semibold text-sm cursor-pointer whitespace-nowrap transition"
+					>
+						<span>🔄</span>
+						<span>Auto-Sync</span>
+						if data.Sync.ImmichConfigured || data.Sync.WatchActive {
+							<span class="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
+						}
+					</button>
+					<button
+						type="button"
+						@click="showSlideSettings = !showSlideSettings; if (showSlideSettings) { showSyncPanel = false; showAlbumForm = false }"
 						:class="showSlideSettings ? 'bg-brand text-white' : 'bg-cream hover:bg-cream-dark text-ink'"
 						class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl font-semibold text-sm cursor-pointer whitespace-nowrap transition"
 					>
@@ -59,7 +72,7 @@ templ PhotosBoard(data PhotosData) {
 				}
 				<button
 					type="button"
-					@click="showAlbumForm = !showAlbumForm; if (showAlbumForm) showSlideSettings = false"
+					@click="showAlbumForm = !showAlbumForm; if (showAlbumForm) { showSlideSettings = false; showSyncPanel = false }"
 					class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl bg-cream hover:bg-cream-dark text-ink font-semibold text-sm cursor-pointer whitespace-nowrap"
 				>
 					@NavIcon("plus", "w-4 h-4")
@@ -75,6 +88,79 @@ templ PhotosBoard(data PhotosData) {
 				</button>
 			</div>
 		</div>
+
+		if data.CanAdmin {
+			<!-- Inline Auto-Sync Drawer (Immich Album + Mounted Folder Watch) -->
+			<div x-show="showSyncPanel" x-cloak class="bg-surface rounded-3xl border border-stone-200/75 p-5 card-soft space-y-4">
+				<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+					<div>
+						<div class="flex items-center gap-2 flex-wrap">
+							<h3 class="font-bold text-ink text-base">Automatic Photo Sync (Immich &amp; Watched Folder)</h3>
+							if data.Sync.ImmichConfigured {
+								<span class="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 text-[10px] font-bold uppercase">Immich Connected</span>
+							}
+							if data.Sync.WatchActive {
+								<span class="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 text-[10px] font-bold uppercase">Watch Folder Active</span>
+							}
+						</div>
+						<p class="text-xs text-ink-muted mt-0.5">
+							Keep your wall frame fresh automatically every 15 minutes from a self-hosted <strong>Immich</strong> album (including HEIC) or a read-only mounted NAS/Syncthing folder.
+						</p>
+					</div>
+					<div class="flex items-center gap-2 shrink-0">
+						if data.Sync.ImmichConfigured || data.Sync.WatchActive {
+							<form method="POST" action="/photos/sync-now">
+								<button type="submit" class="px-3.5 py-1.5 rounded-xl bg-sage hover:opacity-90 text-white text-xs font-semibold cursor-pointer whitespace-nowrap">Sync Now</button>
+							</form>
+						}
+						<button type="button" @click="showSyncPanel = false" class="text-xs font-semibold text-ink-muted hover:text-ink cursor-pointer px-1">✕ Close</button>
+					</div>
+				</div>
+
+				if data.Sync.LastError != "" {
+					<div class="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
+						Last Immich sync error: { data.Sync.LastError }
+					</div>
+				} else if data.Sync.LastSync != nil {
+					<div class="text-xs text-ink-muted">
+						Last Immich sync: <strong class="text-ink">{ data.Sync.LastSync.Format("Jan 2, 3:04 PM") }</strong>
+					</div>
+				}
+
+				<form method="POST" action="/photos/immich" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+					<div class="lg:col-span-4">
+						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Immich Server URL</label>
+						<input name="immich_url" value={ data.Sync.ImmichURL } placeholder="https://photos.yourdomain.com or http://192.168.1.50:2283" class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+					</div>
+					<div class="lg:col-span-3">
+						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Immich Album ID or URL</label>
+						<input name="immich_album_id" value={ data.Sync.ImmichAlbumID } placeholder="Album UUID or /albums/... URL" class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+					</div>
+					<div class="lg:col-span-3">
+						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Immich API Key</label>
+						<input name="immich_api_key" type="password" placeholder={ immichKeyPlaceholder(data.Sync.HasAPIKey) } class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+					</div>
+					<div class="sm:col-span-2 lg:col-span-2">
+						<button type="submit" class="w-full h-11 px-4 rounded-2xl bg-brand hover:bg-brand-dark text-white font-semibold text-sm cursor-pointer whitespace-nowrap transition">Save &amp; Sync</button>
+					</div>
+				</form>
+
+				<div class="p-3.5 rounded-2xl bg-cream/65 border border-stone-200/60 text-xs text-ink-muted flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+					<div>
+						<strong class="text-ink">NAS / Syncthing Folder Sync:</strong> Mount any local photo folder read-only to <code class="px-1.5 py-0.5 rounded bg-surface border border-stone-200/80 font-mono text-[11px] text-ink">{ data.Sync.WatchDir }</code> in <code class="px-1 rounded bg-surface">docker-compose.yml</code> (e.g. <code class="px-1 rounded bg-surface">- /mnt/nas/family:/data/watch:ro</code>) and FamFrame will auto-import new photos with duplicate detection.
+					</div>
+					<span class={ "shrink-0 px-2.5 py-1 rounded-xl text-[11px] font-bold whitespace-nowrap",
+						templ.KV("bg-emerald-100 text-emerald-800", data.Sync.WatchActive),
+						templ.KV("bg-surface text-ink-muted border border-stone-200/70", !data.Sync.WatchActive) }>
+						if data.Sync.WatchActive {
+							Folder Mounted ✓
+						} else {
+							Not Mounted
+						}
+					</span>
+				</div>
+			</div>
+		}
 
 		if data.CanAdmin && data.Shell.Household != nil {
 			<!-- Inline Slideshow Settings Drawer -->
@@ -304,4 +390,11 @@ func photoFitLabel(fit string) string {
 	default:
 		return "Ambient Blur Fit"
 	}
+}
+
+func immichKeyPlaceholder(hasKey bool) string {
+	if hasKey {
+		return "Saved (leave blank to keep)"
+	}
+	return "Paste Immich API Key"
 }

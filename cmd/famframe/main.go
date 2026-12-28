@@ -81,8 +81,9 @@ func main() {
 	authSvc.StartCleanupWorker(ctx)
 	calSvc := calendar.NewService(pool, cfg, broker)
 	calSvc.StartSyncWorker(ctx, 5*time.Minute)
-	photoSvc := photos.NewService(pool, cfg.PhotosDir, broker)
+	photoSvc := photos.NewService(pool, cfg.PhotosDir, cfg.PhotosWatchDir, cfg.EncryptionKey, broker)
 	go photoSvc.BackfillContentHashes(ctx)
+	photoSvc.StartSyncWorker(ctx, 15*time.Minute)
 
 	srv := &handlers.Server{
 		Cfg:      cfg,

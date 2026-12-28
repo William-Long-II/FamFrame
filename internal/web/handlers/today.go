@@ -75,7 +75,11 @@ func (s *Server) buildTodayData(r *http.Request) templates.TodayData {
 	}
 
 	// Today's meals
-	weekStart := mondayOf(now)
+	weekStartDay := 0
+	if shell.Household != nil && shell.Household.WeekStartDay == 1 {
+		weekStartDay = 1
+	}
+	weekStart := startOfWeek(now, weekStartDay)
 	mealGrid, _ := s.Meals.ListWeek(r.Context(), p.HouseholdID, weekStart)
 	todayKey := todayStart.Format("2006-01-02")
 	todayMeals := make(map[string]meals.MealPlan)

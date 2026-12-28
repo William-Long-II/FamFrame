@@ -540,9 +540,23 @@ templ SettingsPage(data SettingsData) {
 							<div>
 								<label class="block text-xs font-semibold text-ink-muted mb-1.5">Timezone</label>
 								<select name="timezone" class="w-full h-11 px-4 rounded-2xl border border-stone-200 bg-cream/60 text-sm">
-									for _, tz := range []string{"America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles", "America/Phoenix", "Europe/London", "UTC"} {
-										<option value={ tz } selected?={ data.Shell.Household.Timezone == tz }>{ tz }</option>
+									if data.Shell.Household.Timezone != "" && !timezoneInGroups(data.Shell.Household.Timezone) {
+										<option value={ data.Shell.Household.Timezone } selected>{ data.Shell.Household.Timezone }</option>
 									}
+									for _, grp := range TimezoneGroups {
+										<optgroup label={ grp.Label }>
+											for _, tz := range grp.Zones {
+												<option value={ tz } selected?={ data.Shell.Household.Timezone == tz }>{ tz }</option>
+											}
+										</optgroup>
+									}
+								</select>
+							</div>
+							<div>
+								<label class="block text-xs font-semibold text-ink-muted mb-1.5">Week Starts On</label>
+								<select name="week_start_day" class="w-full h-11 px-4 rounded-2xl border border-stone-200 bg-cream/60 text-sm">
+									<option value="0" selected?={ data.Shell.Household.WeekStartDay != 1 }>Sunday (Sun – Sat)</option>
+									<option value="1" selected?={ data.Shell.Household.WeekStartDay == 1 }>Monday (Mon – Sun)</option>
 								</select>
 							</div>
 							<div>
@@ -552,7 +566,7 @@ templ SettingsPage(data SettingsData) {
 									<option value="calendar" selected?={ data.Shell.Household.DefaultView == "calendar" }>Family Calendar</option>
 								</select>
 							</div>
-							<div class="flex items-end pb-2.5">
+							<div class="sm:col-span-2 pt-0.5">
 								<label class="inline-flex items-center gap-2.5 text-sm font-semibold text-ink cursor-pointer">
 									<input type="checkbox" name="clock_24h" value="1" checked?={ data.Shell.Household.Clock24h } class="w-5 h-5 rounded accent-brand"/>
 									Use 24-hour clock

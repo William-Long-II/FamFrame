@@ -138,6 +138,7 @@ func (s *Server) Routes() http.Handler {
 	authed.HandleFunc("GET /meals", s.handleMeals)
 	authed.HandleFunc("POST /meals/plan", s.handleMealUpsert)
 	authed.HandleFunc("POST /meals/recipes", s.handleRecipeCreate)
+	authed.HandleFunc("POST /meals/recipes/import-url", s.handleRecipeImportURL)
 	authed.HandleFunc("POST /meals/recipes/{id}/update", s.handleRecipeUpdate)
 	authed.HandleFunc("POST /meals/recipes/{id}/delete", s.requireAdmin(s.handleRecipeDelete))
 	authed.HandleFunc("POST /meals/recipes/{id}/to-grocery", s.handleRecipeToGrocery)
@@ -163,6 +164,8 @@ func (s *Server) Routes() http.Handler {
 	authed.HandleFunc("POST /photos/albums/{id}/toggle-screensaver", s.requireAdmin(s.handleAlbumToggleScreensaver))
 	authed.HandleFunc("POST /photos/upload", s.handlePhotoUpload)
 	authed.HandleFunc("POST /photos/settings", s.requireAdmin(s.handlePhotoFrameSettings))
+	authed.HandleFunc("POST /photos/immich", s.requireAdmin(s.handleSaveImmichConfig))
+	authed.HandleFunc("POST /photos/sync-now", s.requireAdmin(s.handlePhotosSyncNow))
 	authed.HandleFunc("POST /photos/{id}/rotate", s.requireAdmin(s.handlePhotoRotate))
 	authed.HandleFunc("POST /photos/{id}/delete", s.requireAdmin(s.handlePhotoDelete))
 	authed.HandleFunc("GET /photos/file/{filename}", s.handlePhotoFile)
@@ -308,6 +311,9 @@ func (s *Server) handleScreensaverAPI(w http.ResponseWriter, r *http.Request) {
 				"unit":        wx.Unit,
 				"description": wx.Description,
 				"icon":        wx.Icon,
+				"high":        wx.High,
+				"low":         wx.Low,
+				"rainChance":  wx.RainChance,
 			}
 		}
 	}

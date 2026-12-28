@@ -51,12 +51,20 @@ type Photo struct {
 type Service struct {
 	db        *pgxpool.Pool
 	photosDir string
+	watchDir  string
+	encKey    []byte
 	broker    *sse.Broker
 }
 
-func NewService(db *pgxpool.Pool, photosDir string, broker *sse.Broker) *Service {
+func NewService(db *pgxpool.Pool, photosDir, watchDir string, encKey []byte, broker *sse.Broker) *Service {
 	_ = os.MkdirAll(photosDir, 0o755)
-	return &Service{db: db, photosDir: photosDir, broker: broker}
+	return &Service{
+		db:        db,
+		photosDir: photosDir,
+		watchDir:  strings.TrimSpace(watchDir),
+		encKey:    encKey,
+		broker:    broker,
+	}
 }
 
 func (s *Service) PhotosDir() string {
@@ -225,6 +233,10 @@ func (s *Service) BackfillContentHashes(ctx context.Context) {
 
 // Upload decodes an image, applies EXIF orientation automatically, resizes for crisp wall-frame playback (<=1920px) + thumbnail (<=600px), and stores both.
 func (s *Service) Upload(ctx context.Context, householdID string, albumID *string, caption string, r io.Reader) (*Photo, error) {
+	return s.uploadWithExternal(ctx, householdID, albumID, caption, "", "", r)
+}
+
+func (s *Service) uploadWithExternal(ctx context.Context, householdID string, albumID *string, caption, extSource, extID string, r io.Reader) (*Photo, error) {
 	raw, err := io.ReadAll(io.LimitReader(r, 25<<20))
 	if err != nil {
 		return nil, fmt.Errorf("read upload: %w", err)
@@ -275,10 +287,10 @@ func (s *Service) Upload(ctx context.Context, householdID string, albumID *strin
 	bounds := displayImg.Bounds()
 	var p Photo
 	err = s.db.QueryRow(ctx, `
-		INSERT INTO photos (household_id, album_id, filename, thumb_filename, caption, width, height, content_hash)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		INSERT INTO photos (household_id, album_id, filename, thumb_filename, caption, width, height, content_hash, external_source, external_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 		RETURNING id, household_id, album_id, filename, thumb_filename, caption, width, height, content_hash, created_at
-	`, householdID, albumID, filename, thumbName, strings.TrimSpace(caption), bounds.Dx(), bounds.Dy(), contentHash).Scan(
+	`, householdID, albumID, filename, thumbName, strings.TrimSpace(caption), bounds.Dx(), bounds.Dy(), contentHash, extSource, extID).Scan(
 		&p.ID, &p.HouseholdID, &p.AlbumID, &p.Filename, &p.ThumbFilename, &p.Caption, &p.Width, &p.Height, &p.ContentHash, &p.CreatedAt,
 	)
 	if err != nil {

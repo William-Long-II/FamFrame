@@ -65,10 +65,25 @@ templ MealsBoard(data MealsData) {
 			</button>
 		</div>
 
-		<!-- Add Recipe Form -->
-		<div x-show="showRecipeForm" x-cloak class="bg-surface rounded-3xl border border-stone-200/75 p-5 card-soft space-y-3">
-			<h3 class="font-bold text-ink">Save a Family Meal / Recipe</h3>
-			<form method="POST" action="/meals/recipes" class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+		<!-- Add Recipe Form (with 1-Click URL Auto-Import) -->
+		<div x-show="showRecipeForm" x-cloak class="bg-surface rounded-3xl border border-stone-200/75 p-5 card-soft space-y-4">
+			<!-- Quick Import from Recipe URL -->
+			<div class="p-4 rounded-2xl bg-cream/70 border border-stone-200/70 space-y-2.5">
+				<div class="flex items-center gap-2">
+					<span class="px-2 py-0.5 rounded-lg bg-sage/15 text-sage text-[10px] font-bold uppercase tracking-wider">Instant</span>
+					<h3 class="font-bold text-sm text-ink">Import Recipe from Any Website URL</h3>
+				</div>
+				<p class="text-xs text-ink-muted">Paste a link from AllRecipes, Budget Bytes, Serious Eats, NYT Cooking, or any recipe blog — FamFrame auto-extracts the title, yield, time, and ingredients.</p>
+				<form method="POST" action="/meals/recipes/import-url" class="flex flex-col sm:flex-row gap-2.5">
+					<input type="hidden" name="week" value={ data.WeekStart.Format("2006-01-02") }/>
+					<input name="recipe_url" type="url" required placeholder="https://www.budgetbytes.com/..." class="flex-1 h-11 px-3.5 rounded-2xl border border-stone-200 bg-surface text-sm"/>
+					<button type="submit" class="h-11 px-5 rounded-2xl bg-brand hover:bg-brand-dark text-white font-semibold text-sm cursor-pointer whitespace-nowrap transition">Import Recipe</button>
+				</form>
+			</div>
+
+			<div class="border-t border-stone-100 pt-3">
+				<h3 class="font-bold text-ink mb-3">Or Enter a Family Meal Manually</h3>
+				<form method="POST" action="/meals/recipes" class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
 				<input type="hidden" name="week" value={ data.WeekStart.Format("2006-01-02") }/>
 				<div>
 					<label class="block text-xs font-semibold text-ink-muted mb-1">Meal Name</label>
@@ -101,6 +116,7 @@ templ MealsBoard(data MealsData) {
 					<button type="submit" class="px-6 py-2.5 rounded-2xl bg-sage text-white font-semibold text-sm cursor-pointer hover:opacity-90">Save Recipe</button>
 				</div>
 			</form>
+			</div>
 		</div>
 
 		<!-- Weekly Meal Grid: full 7-day horizontal board on wall displays (lg:grid-cols-7) -->

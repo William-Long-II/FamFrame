@@ -9,6 +9,7 @@ import (
 
 	"famframe/internal/auth"
 	"famframe/internal/lists"
+	"famframe/internal/meals"
 	"famframe/internal/web/templates"
 )
 
@@ -17,11 +18,15 @@ func (s *Server) handleMeals(w http.ResponseWriter, r *http.Request) {
 	shell, loc := s.shellProps(r, "Meal Planner", "meals")
 
 	now := time.Now().In(loc)
-	todayMonday := mondayOf(now)
-	weekStart := todayMonday
+	weekStartDay := 0
+	if shell.Household != nil && shell.Household.WeekStartDay == 1 {
+		weekStartDay = 1
+	}
+	todayWeekStart := startOfWeek(now, weekStartDay)
+	weekStart := todayWeekStart
 	if ws := r.URL.Query().Get("week"); ws != "" {
 		if parsed, err := time.ParseInLocation("2006-01-02", ws, loc); err == nil {
-			weekStart = mondayOf(parsed)
+			weekStart = startOfWeek(parsed, weekStartDay)
 		}
 	}
 
@@ -38,7 +43,7 @@ func (s *Server) handleMeals(w http.ResponseWriter, r *http.Request) {
 		WeekStart: weekStart,
 		PrevWeek:  weekStart.AddDate(0, 0, -7).Format("2006-01-02"),
 		NextWeek:  weekStart.AddDate(0, 0, 7).Format("2006-01-02"),
-		TodayWeek: todayMonday.Format("2006-01-02"),
+		TodayWeek: todayWeekStart.Format("2006-01-02"),
 		TodayKey:  now.Format("2006-01-02"),
 		Days:      days,
 		Grid:      grid,
@@ -53,13 +58,10 @@ func (s *Server) handleMeals(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, templates.MealsPage(data))
 }
 
-func mondayOf(t time.Time) time.Time {
+func startOfWeek(t time.Time, startDay int) time.Time {
 	d := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, t.Location())
-	wd := int(d.Weekday())
-	if wd == 0 {
-		wd = 7
-	}
-	return d.AddDate(0, 0, -(wd - 1))
+	offset := (int(d.Weekday()) - startDay + 7) % 7
+	return d.AddDate(0, 0, -offset)
 }
 
 func (s *Server) handleMealUpsert(w http.ResponseWriter, r *http.Request) {
@@ -97,6 +99,31 @@ func (s *Server) handleRecipeCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	redirectWithFlash(w, r, target, "Recipe saved!", "")
+}
+
+func (s *Server) handleRecipeImportURL(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	target := "/meals?week=" + r.FormValue("week")
+	rawURL := strings.TrimSpace(r.FormValue("recipe_url"))
+	if rawURL == "" {
+		redirectWithFlash(w, r, target, "", "Please paste a recipe URL to import.")
+		return
+	}
+	imported, err := meals.ImportRecipeFromURL(r.Context(), rawURL)
+	if err != nil {
+		redirectWithFlash(w, r, target, "", err.Error())
+		return
+	}
+	if err := s.Meals.CreateRecipe(
+		r.Context(), p.HouseholdID,
+		imported.Title, imported.Category,
+		imported.Notes, imported.SourceURL,
+		imported.Ingredients,
+	); err != nil {
+		redirectWithFlash(w, r, target, "", err.Error())
+		return
+	}
+	redirectWithFlash(w, r, target, fmt.Sprintf("Imported %q with %d ingredient(s)!", imported.Title, len(imported.Ingredients)), "")
 }
 
 func (s *Server) handleRecipeUpdate(w http.ResponseWriter, r *http.Request) {

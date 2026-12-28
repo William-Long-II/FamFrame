@@ -25,14 +25,14 @@ Designed to run on a single Docker host (including Raspberry Pi `arm64` and stan
 
 ## Features
 
-- **Kitchen "Today" Wall Dashboard (`/today`)** — At-a-glance family home screen combining Today's Schedule, Tomorrow Preview, Tonight's Dinner & Menu, live Kid Chore Progress bars, **Pinned Fridge Notes**, **Event Countdowns**, Family Map whereabouts, and Grocery Snapshot — configurable as your default start screen.
-- **Unified Family Calendar & Easy Sync** — Day, Week, Month, and Agenda views with color-coded member filters, recurring events (`RRULE`), **30-second Quick Connect (Secret iCal links)** for Google/Outlook/Apple with zero developer setup, plus an **In-App Two-Way OAuth Setup Wizard** (AES-256-GCM encrypted in PostgreSQL — no SSH or `.env` editing required).
+- **Kitchen "Today" Wall Dashboard (`/today`)** — At-a-glance family home screen combining a **5-Day Weather Forecast** (current temp, daily High/Low, and rain probability via Open-Meteo with zero API keys), Today's Schedule, Tomorrow Preview, Tonight's Dinner & Menu, live Kid Chore Progress bars, **Pinned Fridge Notes**, **Event Countdowns**, Family Map whereabouts, and Grocery Snapshot.
+- **Unified Family Calendar & Global Support** — Day, Week, Month, and Agenda views with configurable **Sunday or Monday week start**, full regional **IANA timezone support**, color-coded member filters, recurring events (`RRULE`), **30-second Quick Connect (Secret iCal links)** for Google/Outlook/Apple, plus an **In-App Two-Way OAuth Setup Wizard** (AES-256-GCM encrypted in PostgreSQL — no SSH or `.env` editing required).
 - **Chore Chart & Customizable Reward Store** — Side-by-side member columns with live progress bars, daily/weekday/weekend/specific-days/one-off schedules, custom reward currency (`★ Stars`, `🪙 Coins`, `💎 Gems`, `🏆 Points`), manual parent bonus/deduction adjustments, and **quantity & reset-window limits** (*daily, weekly, monthly, one-time*, household-shared or per-person).
-- **Weekly Meal Planner & Recipes** — 7-day Breakfast, Lunch, Dinner, and Snack board with editable saved family recipes and 1-tap **"Send to Grocery List"** that automatically parses and merges ingredient quantities (e.g., `2 lbs` + `1 lb` → `3 lbs`).
+- **Weekly Meal Planner & 1-Click Recipe URL Import** — 7-day Breakfast, Lunch, Dinner, and Snack board with editable saved family recipes, **instant Recipe URL Auto-Import** (parses `schema.org/Recipe` JSON-LD from AllRecipes, Budget Bytes, Serious Eats, NYT Cooking, and recipe blogs), and 1-tap **"Send to Grocery List"** that auto-parses and merges ingredient quantities (`2 lbs` + `1 lb` → `3 lbs`).
 - **Multi-Store Shared Lists & Shopping Trips** — Grocery, Store-specific (*Costco*, *Target*, *Aldi*, etc.), Family To-Do, Packing, and custom lists synced live via Server-Sent Events (SSE), with item **quantities & `−/+` steppers**, **Complete Shopping Trip**, **Past Trips** history, **1-tap Frequent Staples**, and **Copy List**.
 - **Open Family Map & Live School Bus Tracker** — Self-hosted Leaflet + OpenStreetMap map with **OwnTracks** (Android/iOS) and generic JSON webhook location sharing, auto-geofenced **Saved Places** (*Home, School, Work*), 1-tap browser check-in, and an Android notification webhook bridge for **Where'sTheBus** (via MacroDroid or Tasker) with a live Wall Display Bus Alert Banner.
-- **Ambient Photo Frame Screensaver** — Multi-photo upload (JPEG, PNG, WebP, GIF) with pure-Go **EXIF auto-orientation**, **Ambient Blur-Fill** full-photo framing (zero chopped heads on portrait shots), 1-tap Rotate & Lightbox, album controls, Clock + Local Weather (Open-Meteo, no API key) + "Up Next" Event overlay, and **Night Auto-Dim** sleep hours.
-- **Passkeys, SSO, Wall Kiosk & Self-Host Essentials** — Sign in with **Passkeys (Face ID / Touch ID / Android / Windows Hello)**, **Google**, **Microsoft**, or self-hosted **OIDC (Authentik, Authelia, Pocket ID, Keycloak)**; pair wall displays via **QR code** with optional Parent PIN; role-separated **Parent vs. Member/Kid** accounts with Password Reset; **1-click JSON Backup Export**; built-in GitHub Release **Update Checker**; 5 accent themes; 12h/24h clock; and per-device **Light / Dark Mode**.
+- **Smart-Shuffle Ambient Photo Frame & Auto-Sync** — Automatically sync photos every 15 minutes from a self-hosted **Immich album** (including HEIC!) or a read-only mounted **NAS / Syncthing folder** (`/data/watch`), or upload directly (JPEG, PNG, WebP, GIF) with pure-Go **EXIF auto-orientation** and SHA-256 **duplicate detection**. Features a CSPRNG **Shuffle-Bag** engine (zero repeats across cycles/restarts), **Ambient Blur-Fill** full-photo framing, live Prev/Pause/Next & swipe controls, 1-tap Rotate & Lightbox, Clock + Weather + "Up Next" overlay, and **Night Auto-Dim** sleep hours.
+- **Passkeys, SSO, Wall Kiosk & Hardened Self-Hosting** — Sign in with **Passkeys (Face ID / Touch ID / Android / Windows Hello)**, **Google**, **Microsoft**, or self-hosted **OIDC (Authentik, Authelia, Pocket ID, Keycloak)**; pair wall displays via **QR code** with HMAC-signed **Parent PIN** lock; organized **5-Tab Settings Console**; **1-click JSON Backup Export**; built-in **Update Checker**; 5 accent themes; 12h/24h clock; and zero-flash per-device **Light / Dark Mode**.
 
 ---
 
@@ -40,12 +40,12 @@ Designed to run on a single Docker host (including Raspberry Pi `arm64` and stan
 
 | Component | Technology |
 | :--- | :--- |
-| Backend | Go 1.24+ (`net/http` stdlib router, background sync goroutines, SSE broker) |
+| Backend | Go 1.26+ (`net/http` stdlib router, background sync goroutines, SSE broker, gzip compression) |
 | Templates & UI | `templ` + HTMX + Alpine.js + Leaflet (all vendored locally) + Tailwind CSS v4 |
 | Database | PostgreSQL 16 (`pgx/v5`, embedded SQL auto-migrations on startup) |
-| Security | Argon2id password/PIN hashing, AES-256-GCM encryption at rest for OAuth tokens, `HttpOnly` cookies |
-| Weather | Open-Meteo (zero API key required, server-side 15-minute cache) |
-| Deployment | Single multi-stage Alpine Docker image + `postgres:16-alpine` |
+| Security | Zero-shell `FROM scratch` non-root container (`~27 MB`, `~4 MB` RAM), Argon2id password/PIN hashing, AES-256-GCM encryption at rest, signed PIN cookies, CSRF origin guard, SSRF-safe HTTP client, auth rate limiting, security headers |
+| Weather | Open-Meteo (zero API key required, 5-day forecast + precipitation %, server-side 15-minute cache) |
+| Deployment | Multi-arch (`linux/amd64` + `linux/arm64`) scratch Docker image + `postgres:16-alpine` |
 
 ---
 
@@ -237,8 +237,8 @@ docker run --rm -v famframe_famframe_photos:/data -v $(pwd):/backup alpine \
 ## Local Development
 
 ### Prerequisites
-- Go 1.24+
-- [`templ`](https://templ.guide/) (`go install github.com/a-h/templ/cmd/templ@latest`)
+- Go 1.26+
+- [`templ`](https://templ.guide/) (`go install github.com/a-h/templ/cmd/templ@v0.3.1118`)
 - Node.js 20+ (only for building Tailwind CSS)
 - PostgreSQL 16 (or run `docker compose up -d db`)
 

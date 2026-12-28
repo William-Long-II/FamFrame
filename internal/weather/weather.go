@@ -11,6 +11,16 @@ import (
 	"time"
 )
 
+type DayForecast struct {
+	Date        string
+	DayName     string
+	Icon        string
+	Description string
+	High        int
+	Low         int
+	RainChance  int
+}
+
 type Current struct {
 	Temp        int
 	Unit        string // "°F" or "°C"
@@ -18,7 +28,9 @@ type Current struct {
 	Icon        string
 	High        int
 	Low         int
+	RainChance  int
 	City        string
+	Forecast    []DayForecast
 	UpdatedAt   time.Time
 }
 
@@ -66,7 +78,7 @@ func (c *Client) GetCurrent(ctx context.Context, lat, lon float64, unit, city st
 	c.mu.RUnlock()
 
 	endpoint := fmt.Sprintf(
-		"https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min&temperature_unit=%s&forecast_days=1&timezone=auto",
+		"https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&temperature_unit=%s&forecast_days=5&timezone=auto",
 		lat, lon, unit,
 	)
 
@@ -90,8 +102,11 @@ func (c *Client) GetCurrent(ctx context.Context, lat, lon float64, unit, city st
 			Code int     `json:"weather_code"`
 		} `json:"current"`
 		Daily struct {
-			Max []float64 `json:"temperature_2m_max"`
-			Min []float64 `json:"temperature_2m_min"`
+			Time   []string  `json:"time"`
+			Codes  []int     `json:"weather_code"`
+			Max    []float64 `json:"temperature_2m_max"`
+			Min    []float64 `json:"temperature_2m_min"`
+			Precip []int     `json:"precipitation_probability_max"`
 		} `json:"daily"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
@@ -116,6 +131,44 @@ func (c *Client) GetCurrent(ctx context.Context, lat, lon float64, unit, city st
 	}
 	if len(payload.Daily.Min) > 0 {
 		res.Low = int(math.Round(payload.Daily.Min[0]))
+	}
+	if len(payload.Daily.Precip) > 0 {
+		res.RainChance = payload.Daily.Precip[0]
+	}
+	for i := 0; i < len(payload.Daily.Time) && i < 5; i++ {
+		dayName := "Today"
+		if i > 0 {
+			if dt, err := time.Parse("2006-01-02", payload.Daily.Time[i]); err == nil {
+				dayName = dt.Format("Mon")
+			} else {
+				dayName = payload.Daily.Time[i]
+			}
+		}
+		var dDesc, dIcon string
+		if i < len(payload.Daily.Codes) {
+			dDesc, dIcon = weatherCodeInfo(payload.Daily.Codes[i])
+		} else {
+			dDesc, dIcon = desc, icon
+		}
+		var hi, lo, rain int
+		if i < len(payload.Daily.Max) {
+			hi = int(math.Round(payload.Daily.Max[i]))
+		}
+		if i < len(payload.Daily.Min) {
+			lo = int(math.Round(payload.Daily.Min[i]))
+		}
+		if i < len(payload.Daily.Precip) {
+			rain = payload.Daily.Precip[i]
+		}
+		res.Forecast = append(res.Forecast, DayForecast{
+			Date:        payload.Daily.Time[i],
+			DayName:     dayName,
+			Icon:        dIcon,
+			Description: dDesc,
+			High:        hi,
+			Low:         lo,
+			RainChance:  rain,
+		})
 	}
 
 	c.mu.Lock()

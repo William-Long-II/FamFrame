@@ -16,6 +16,7 @@ type Config struct {
 	EphemeralKey          bool
 	CookieSecure          bool
 	PhotosDir             string
+	PhotosWatchDir        string
 	GoogleClientID        string
 	GoogleClientSecret    string
 	MicrosoftClientID     string
@@ -30,6 +31,7 @@ func Load() (*Config, error) {
 		DatabaseURL:           os.Getenv("DATABASE_URL"),
 		CookieSecure:          strings.EqualFold(os.Getenv("COOKIE_SECURE"), "true"),
 		PhotosDir:             envOr("PHOTOS_DIR", "./data/photos"),
+		PhotosWatchDir:        envOr("PHOTOS_WATCH_DIR", "/data/watch"),
 		GoogleClientID:        strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID")),
 		GoogleClientSecret:    strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_SECRET")),
 		MicrosoftClientID:     strings.TrimSpace(os.Getenv("MICROSOFT_CLIENT_ID")),

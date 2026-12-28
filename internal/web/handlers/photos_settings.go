@@ -31,12 +31,14 @@ func (s *Server) handlePhotos(w http.ResponseWriter, r *http.Request) {
 	albumID := r.URL.Query().Get("album")
 	albums, _ := s.Photos.ListAlbums(r.Context(), p.HouseholdID)
 	photoList, _ := s.Photos.ListPhotos(r.Context(), p.HouseholdID, albumID)
+	syncCfg := s.Photos.GetSyncConfig(r.Context(), p.HouseholdID)
 
 	data := templates.PhotosData{
 		Shell:         shell,
 		Albums:        albums,
 		ActiveAlbumID: albumID,
 		Photos:        photoList,
+		Sync:          syncCfg,
 		CanAdmin:      p.CanAdmin(),
 	}
 	if r.URL.Query().Get("partial") == "1" {
@@ -138,6 +140,41 @@ func (s *Server) handlePhotoFrameSettings(w http.ResponseWriter, r *http.Request
 	}
 	s.Broker.Publish(p.HouseholdID, "settings", "refresh")
 	redirectWithFlash(w, r, "/photos", "Slideshow settings saved!", "")
+}
+
+func (s *Server) handleSaveImmichConfig(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	if err := s.Photos.SaveImmichConfig(
+		r.Context(), p.HouseholdID,
+		r.FormValue("immich_url"), r.FormValue("immich_api_key"), r.FormValue("immich_album_id"),
+	); err != nil {
+		redirectWithFlash(w, r, "/photos", "", err.Error())
+		return
+	}
+	if strings.TrimSpace(r.FormValue("immich_url")) == "" {
+		redirectWithFlash(w, r, "/photos", "Immich sync disconnected.", "")
+		return
+	}
+	n, err := s.Photos.SyncImmich(r.Context(), p.HouseholdID)
+	if err != nil {
+		redirectWithFlash(w, r, "/photos", "", "Saved Immich settings, but sync failed: "+err.Error())
+		return
+	}
+	redirectWithFlash(w, r, "/photos", fmt.Sprintf("Immich connected! Imported %d new photo(s) (auto-syncs every 15 min).", n), "")
+}
+
+func (s *Server) handlePhotosSyncNow(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	n, err := s.Photos.SyncAllSources(r.Context(), p.HouseholdID)
+	if err != nil {
+		redirectWithFlash(w, r, "/photos", "", "Photo sync error: "+err.Error())
+		return
+	}
+	if n == 0 {
+		redirectWithFlash(w, r, "/photos", "Photo sync complete — everything is up to date!", "")
+		return
+	}
+	redirectWithFlash(w, r, "/photos", fmt.Sprintf("Imported %d new photo(s)!", n), "")
 }
 
 func (s *Server) handlePhotoDelete(w http.ResponseWriter, r *http.Request) {
@@ -272,6 +309,11 @@ func (s *Server) handleUpdateHousehold(w http.ResponseWriter, r *http.Request) {
 	}
 	if v := strings.TrimSpace(r.FormValue("screensaver_order")); v == "random" || v == "newest" || v == "oldest" {
 		cur.ScreensaverOrder = v
+	}
+	if r.FormValue("week_start_day") == "1" {
+		cur.WeekStartDay = 1
+	} else {
+		cur.WeekStartDay = 0
 	}
 
 	newCity := strings.TrimSpace(r.FormValue("weather_city"))

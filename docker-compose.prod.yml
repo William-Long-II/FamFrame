@@ -36,6 +36,8 @@ services:
       MICROSOFT_TENANT_ID: ${MICROSOFT_TENANT_ID:-common}
     volumes:
       - famframe_photos:/data/photos
+      # Optional: mount a read-only NAS or Syncthing photo folder for automatic Photo Frame sync
+      # - /path/to/your/family-photos:/data/watch:ro
 
 volumes:
   famframe_pgdata:

@@ -206,10 +206,16 @@ templ AppShell(props ShellProps) {
 
 						<div class="flex items-center gap-2 sm:gap-2.5 shrink-0">
 							if props.Weather != nil {
-								<div class="flex items-center gap-1.5 sm:gap-2 bg-surface px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-2xl border border-stone-200/75 card-soft text-xs sm:text-sm whitespace-nowrap">
+								<div class="flex items-center gap-1.5 sm:gap-2 bg-surface px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-2xl border border-stone-200/75 card-soft text-xs sm:text-sm whitespace-nowrap" title={ props.Weather.Description }>
 									<span class="text-base sm:text-lg leading-none">{ props.Weather.Icon }</span>
-									<span class="font-bold text-ink">{ formatInt(props.Weather.Temp) }{ props.Weather.Unit }</span>
+									<span class="font-bold text-ink tabular-nums">{ formatInt(props.Weather.Temp) }{ props.Weather.Unit }</span>
 									<span class="hidden sm:inline text-xs text-ink-muted">{ props.Weather.Description }</span>
+									if props.Weather.High != 0 || props.Weather.Low != 0 {
+										<span class="hidden xl:inline text-xs text-ink-muted tabular-nums">· H:{ formatInt(props.Weather.High) }° L:{ formatInt(props.Weather.Low) }°</span>
+									}
+									if props.Weather.RainChance >= 20 {
+										<span class="hidden lg:inline text-xs font-semibold text-sky-600 tabular-nums">💧{ formatInt(props.Weather.RainChance) }%</span>
+									}
 								</div>
 							}
 							<button
@@ -452,6 +458,9 @@ templ AppShell(props ShellProps) {
 								<span class="text-2xl" x-text="weather.icon"></span>
 								<span x-text="weather.temp + weather.unit"></span>
 								<span class="text-white/80 text-sm" x-text="weather.description"></span>
+								<template x-if="weather.high !== undefined && weather.low !== undefined">
+									<span class="text-white/75 text-xs font-medium tabular-nums" x-text="'· H:' + weather.high + '° L:' + weather.low + '°'"></span>
+								</template>
 							</div>
 						</template>
 						<template x-if="nextEvent">

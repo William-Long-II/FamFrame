@@ -1,6 +1,7 @@
 package templates
 
 import (
+	"famframe/internal/auth"
 	"famframe/internal/calendar"
 	"famframe/internal/members"
 	"fmt"
@@ -219,7 +220,7 @@ templ calendarDayView(data CalendarData) {
 templ calendarMonthView(data CalendarData) {
 	<div class="bg-surface rounded-3xl border border-stone-200/75 card-soft overflow-hidden">
 		<div class="grid grid-cols-7 border-b border-stone-200/70 bg-cream/70">
-			for _, wd := range []string{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"} {
+			for _, wd := range monthWeekdays(data.Shell.Household) {
 				<div class="py-2.5 text-center text-xs font-bold uppercase tracking-wider text-ink-muted">{ wd }</div>
 			}
 		</div>
@@ -520,6 +521,13 @@ templ EventModal(data EventModalData) {
 			}
 		</div>
 	</div>
+}
+
+func monthWeekdays(h *auth.Household) []string {
+	if h != nil && h.WeekStartDay == 1 {
+		return []string{"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"}
+	}
+	return []string{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"}
 }
 
 func calendarURL(view, date, member string) string {

@@ -30,6 +30,11 @@ func (s *Server) handleCalendar(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	weekStartDay := 0
+	if shell.Household != nil && shell.Household.WeekStartDay == 1 {
+		weekStartDay = 1
+	}
+
 	var rangeStart, rangeEnd time.Time
 	var prevDate, nextDate, rangeLabel string
 	var days []templates.CalendarDayColumn
@@ -50,7 +55,8 @@ func (s *Server) handleCalendar(w http.ResponseWriter, r *http.Request) {
 
 	case "month":
 		firstOfMonth := time.Date(anchor.Year(), anchor.Month(), 1, 0, 0, 0, 0, loc)
-		gridStart := firstOfMonth.AddDate(0, 0, -int(firstOfMonth.Weekday()))
+		offset := (int(firstOfMonth.Weekday()) - weekStartDay + 7) % 7
+		gridStart := firstOfMonth.AddDate(0, 0, -offset)
 		rangeStart = gridStart
 		rangeEnd = gridStart.AddDate(0, 0, 42)
 		prevDate = firstOfMonth.AddDate(0, -1, 0).Format("2006-01-02")
@@ -82,8 +88,9 @@ func (s *Server) handleCalendar(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 
-	default: // week (Sunday - Saturday)
-		weekStart := anchor.AddDate(0, 0, -int(anchor.Weekday()))
+	default: // week (Sunday-Saturday or Monday-Sunday per household setting)
+		offset := (int(anchor.Weekday()) - weekStartDay + 7) % 7
+		weekStart := anchor.AddDate(0, 0, -offset)
 		rangeStart = weekStart
 		rangeEnd = weekStart.AddDate(0, 0, 7)
 		prevDate = weekStart.AddDate(0, 0, -7).Format("2006-01-02")

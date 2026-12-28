@@ -89,6 +89,7 @@ type Household struct {
 	DefaultView            string
 	ScreensaverFit         string // "blur_fit", "cover", "contain"
 	ScreensaverOrder       string // "random", "newest", "oldest"
+	WeekStartDay           int    // 0 = Sunday, 1 = Monday
 }
 
 type KioskDevice struct {
@@ -444,12 +445,12 @@ func (s *Service) GetHousehold(ctx context.Context, householdID string) (*Househ
 	err := s.db.QueryRow(ctx, `
 		SELECT id, name, timezone, weather_city, weather_lat, weather_lon, temp_unit,
 		       screensaver_minutes, screensaver_interval_sec, sleep_enabled, sleep_start, sleep_end, parent_pin_hash,
-		       accent_color, clock_24h, reward_unit, reward_icon, default_view, screensaver_fit, screensaver_order
+		       accent_color, clock_24h, reward_unit, reward_icon, default_view, screensaver_fit, screensaver_order, week_start_day
 		FROM households WHERE id = $1
 	`, householdID).Scan(
 		&h.ID, &h.Name, &h.Timezone, &h.WeatherCity, &h.WeatherLat, &h.WeatherLon, &h.TempUnit,
 		&h.ScreensaverMinutes, &h.ScreensaverIntervalSec, &h.SleepEnabled, &h.SleepStart, &h.SleepEnd, &pinHash,
-		&h.AccentColor, &h.Clock24h, &h.RewardUnit, &h.RewardIcon, &h.DefaultView, &h.ScreensaverFit, &h.ScreensaverOrder,
+		&h.AccentColor, &h.Clock24h, &h.RewardUnit, &h.RewardIcon, &h.DefaultView, &h.ScreensaverFit, &h.ScreensaverOrder, &h.WeekStartDay,
 	)
 	if err != nil {
 		return nil, err
@@ -495,19 +496,22 @@ func (s *Service) UpdateHouseholdSettings(ctx context.Context, h Household) erro
 	if h.ScreensaverOrder != "newest" && h.ScreensaverOrder != "oldest" {
 		h.ScreensaverOrder = "random"
 	}
+	if h.WeekStartDay != 1 {
+		h.WeekStartDay = 0
+	}
 	_, err := s.db.Exec(ctx, `
 		UPDATE households
 		SET name = $1, timezone = $2, weather_city = $3, weather_lat = $4, weather_lon = $5,
 		    temp_unit = $6, screensaver_minutes = $7, screensaver_interval_sec = $8,
 		    sleep_enabled = $9, sleep_start = $10, sleep_end = $11,
 		    accent_color = $12, clock_24h = $13, reward_unit = $14, reward_icon = $15,
-		    default_view = $16, screensaver_fit = $17, screensaver_order = $18
-		WHERE id = $19
+		    default_view = $16, screensaver_fit = $17, screensaver_order = $18, week_start_day = $19
+		WHERE id = $20
 	`, h.Name, h.Timezone, h.WeatherCity, h.WeatherLat, h.WeatherLon,
 		h.TempUnit, h.ScreensaverMinutes, h.ScreensaverIntervalSec,
 		h.SleepEnabled, h.SleepStart, h.SleepEnd,
 		h.AccentColor, h.Clock24h, strings.TrimSpace(h.RewardUnit), strings.TrimSpace(h.RewardIcon),
-		h.DefaultView, h.ScreensaverFit, h.ScreensaverOrder, h.ID)
+		h.DefaultView, h.ScreensaverFit, h.ScreensaverOrder, h.WeekStartDay, h.ID)
 	return err
 }
 
