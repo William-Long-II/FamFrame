@@ -120,6 +120,27 @@ func (s *Service) CreateList(ctx context.Context, householdID, name, kind, icon,
 	return &l, err
 }
 
+func (s *Service) UpdateList(ctx context.Context, householdID, listID, name, kind, icon string) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return errors.New("list name is required")
+	}
+	if kind != "grocery" && kind != "todo" && kind != "packing" && kind != "custom" {
+		kind = "custom"
+	}
+	if strings.TrimSpace(icon) == "" {
+		icon = "📝"
+	}
+	_, err := s.db.Exec(ctx, `
+		UPDATE lists SET name = $1, kind = $2, icon = $3
+		WHERE id = $4 AND household_id = $5
+	`, name, kind, strings.TrimSpace(icon), listID, householdID)
+	if err == nil && s.broker != nil {
+		s.broker.Publish(householdID, "lists", "refresh")
+	}
+	return err
+}
+
 func (s *Service) DeleteList(ctx context.Context, householdID, listID string) error {
 	_, err := s.db.Exec(ctx, `DELETE FROM lists WHERE id = $1 AND household_id = $2`, listID, householdID)
 	if err == nil && s.broker != nil {

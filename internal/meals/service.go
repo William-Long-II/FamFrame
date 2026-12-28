@@ -153,6 +153,29 @@ func (s *Service) CreateRecipe(ctx context.Context, householdID, title, category
 	return err
 }
 
+func (s *Service) UpdateRecipe(ctx context.Context, householdID, recipeID, title, category, notes, sourceURL string, ingredients []string) error {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return errors.New("recipe title is required")
+	}
+	clean := make([]string, 0, len(ingredients))
+	for _, ing := range ingredients {
+		if t := strings.TrimSpace(ing); t != "" {
+			clean = append(clean, t)
+		}
+	}
+	ingJSON, _ := json.Marshal(clean)
+	_, err := s.db.Exec(ctx, `
+		UPDATE recipes
+		SET title = $1, category = $2, notes = $3, source_url = $4, ingredients = $5
+		WHERE id = $6 AND household_id = $7
+	`, title, category, strings.TrimSpace(notes), strings.TrimSpace(sourceURL), ingJSON, recipeID, householdID)
+	if err == nil && s.broker != nil {
+		s.broker.Publish(householdID, "meals", "refresh")
+	}
+	return err
+}
+
 func (s *Service) DeleteRecipe(ctx context.Context, householdID, recipeID string) error {
 	_, err := s.db.Exec(ctx, `DELETE FROM recipes WHERE id = $1 AND household_id = $2`, recipeID, householdID)
 	if err == nil && s.broker != nil {

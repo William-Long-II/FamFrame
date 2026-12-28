@@ -3,6 +3,8 @@ package templates
 import (
 	"famframe/internal/chores"
 	"famframe/internal/members"
+	"fmt"
+	"strings"
 	"time"
 )
 
@@ -27,6 +29,53 @@ type ChoresData struct {
 	CanAdmin    bool
 }
 
+func rewardIcon(s ShellProps) string {
+	if s.Household != nil && s.Household.RewardIcon != "" {
+		return s.Household.RewardIcon
+	}
+	return "★"
+}
+
+func rewardUnit(s ShellProps) string {
+	if s.Household != nil && s.Household.RewardUnit != "" {
+		return s.Household.RewardUnit
+	}
+	return "Stars"
+}
+
+func daysJSArray(days []int16) string {
+	if len(days) == 0 {
+		return "[1,3,5]"
+	}
+	parts := make([]string, len(days))
+	for i, d := range days {
+		parts[i] = fmt.Sprintf("%d", d)
+	}
+	return "[" + strings.Join(parts, ",") + "]"
+}
+
+func openChoreEditJS(c chores.Chore) string {
+	return fmt.Sprintf(
+		"editChore={open:true,id:%s,memberId:%s,title:%s,icon:%s,timeOfDay:%s,recurrence:%s,stars:%d,days:%s}",
+		jsQuote(c.ID), jsQuote(c.MemberID), jsQuote(c.Title), jsQuote(c.Icon),
+		jsQuote(c.TimeOfDay), jsQuote(c.Recurrence), c.Stars, daysJSArray(c.DaysOfWeek),
+	)
+}
+
+func openRewardEditJS(r chores.Reward) string {
+	return fmt.Sprintf(
+		"editReward={open:true,id:%s,title:%s,description:%s,icon:%s,cost:%d}",
+		jsQuote(r.ID), jsQuote(r.Title), jsQuote(r.Description), jsQuote(r.Icon), r.StarCost,
+	)
+}
+
+func openStarAdjustJS(m members.Member) string {
+	return fmt.Sprintf(
+		"adjustStars={open:true,memberId:%s,memberName:%s,direction:'bonus',amount:1,reason:''}",
+		jsQuote(m.ID), jsQuote(m.AvatarEmoji+" "+m.Name),
+	)
+}
+
 templ ChoresPage(data ChoresData) {
 	@AppShell(data.Shell) {
 		<div
@@ -47,8 +96,15 @@ templ ChoresBoard(data ChoresData) {
 		hx-trigger="ff:chores from:body"
 		hx-swap="outerHTML"
 		class="space-y-4"
-		x-data="{ showChoreForm: false, showRewardForm: false }"
-		@keydown.escape.window="showChoreForm = false; showRewardForm = false"
+		x-data="{
+			showChoreForm: false,
+			showRewardForm: false,
+			newRecurrence: 'daily',
+			editChore: { open: false, id: '', memberId: '', title: '', icon: '✨', timeOfDay: 'anytime', recurrence: 'daily', stars: 1, days: [1,3,5] },
+			editReward: { open: false, id: '', title: '', description: '', icon: '🎁', cost: 10 },
+			adjustStars: { open: false, memberId: '', memberName: '', direction: 'bonus', amount: 1, reason: '' }
+		}"
+		@keydown.escape.window="showChoreForm = false; showRewardForm = false; editChore.open = false; editReward.open = false; adjustStars.open = false"
 	>
 		<!-- Toolbar -->
 		<div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-surface p-3.5 sm:p-4 rounded-3xl border border-stone-200/75 card-soft">
@@ -94,64 +150,82 @@ templ ChoresBoard(data ChoresData) {
 						<span x-show="showChoreForm" x-cloak>✕ Close</span>
 					</button>
 				} else {
-					<button
-						type="button"
-						@click="showRewardForm = !showRewardForm"
-						:class="showRewardForm ? 'bg-cream text-ink hover:bg-cream-dark' : 'bg-brand hover:bg-brand-dark text-white'"
-						class="inline-flex items-center gap-1.5 px-4 h-9 sm:h-10 rounded-2xl font-semibold text-sm shadow-xs cursor-pointer whitespace-nowrap transition"
-					>
-						<span x-show="!showRewardForm" class="inline-flex items-center gap-1.5">@NavIcon("plus", "w-4 h-4") <span>Add Reward</span></span>
-						<span x-show="showRewardForm" x-cloak>✕ Close</span>
-					</button>
+					if data.CanAdmin {
+						<button
+							type="button"
+							@click="showRewardForm = !showRewardForm"
+							:class="showRewardForm ? 'bg-cream text-ink hover:bg-cream-dark' : 'bg-brand hover:bg-brand-dark text-white'"
+							class="inline-flex items-center gap-1.5 px-4 h-9 sm:h-10 rounded-2xl font-semibold text-sm shadow-xs cursor-pointer whitespace-nowrap transition"
+						>
+							<span x-show="!showRewardForm" class="inline-flex items-center gap-1.5">@NavIcon("plus", "w-4 h-4") <span>Add Reward</span></span>
+							<span x-show="showRewardForm" x-cloak>✕ Close</span>
+						</button>
+					}
 				}
 			</div>
 		</div>
 
 		<!-- Add Chore Drawer -->
-		<div x-show="showChoreForm" x-cloak class="bg-surface rounded-3xl border border-stone-200/75 p-5 card-soft">
-			<h3 class="text-base font-bold text-ink mb-3">Create a Chore</h3>
-			<form method="POST" action="/chores" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+		<div x-show="showChoreForm" x-cloak class="bg-surface rounded-3xl border border-stone-200/75 p-5 card-soft space-y-3">
+			<h3 class="text-base font-bold text-ink">Create a Chore</h3>
+			<form method="POST" action="/chores" class="space-y-3">
 				<input type="hidden" name="date" value={ data.DateKey }/>
-				<div class="sm:col-span-2 lg:col-span-4">
-					<label class="block text-xs font-semibold text-ink-muted mb-1.5">Chore Title</label>
-					<input name="title" required placeholder="Make bed, Feed dog, Practice piano..." class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
-				</div>
-				<div class="lg:col-span-2">
-					<label class="block text-xs font-semibold text-ink-muted mb-1.5">Member</label>
-					<select name="member_id" required class="w-full h-11 px-3 rounded-2xl border border-stone-200 bg-cream/60 text-sm">
-						for _, m := range data.Members {
-							<option value={ m.ID }>{ m.AvatarEmoji } { m.Name }</option>
-						}
-					</select>
-				</div>
-				<div class="lg:col-span-2">
-					<label class="block text-xs font-semibold text-ink-muted mb-1.5">Time of Day</label>
-					<select name="time_of_day" class="w-full h-11 px-3 rounded-2xl border border-stone-200 bg-cream/60 text-sm">
-						<option value="morning">Morning</option>
-						<option value="afternoon">Afternoon</option>
-						<option value="evening">Evening</option>
-						<option value="anytime" selected>Anytime</option>
-					</select>
-				</div>
-				<div class="lg:col-span-2">
-					<label class="block text-xs font-semibold text-ink-muted mb-1.5">Schedule</label>
-					<select name="recurrence" class="w-full h-11 px-3 rounded-2xl border border-stone-200 bg-cream/60 text-sm">
-						<option value="daily">Daily</option>
-						<option value="weekdays">Weekdays</option>
-						<option value="weekends">Weekends</option>
-						<option value="once">Today Only</option>
-					</select>
-				</div>
-				<div class="sm:col-span-2 lg:col-span-2 flex gap-2 items-end">
-					<div class="w-16 shrink-0">
-						<label class="block text-xs font-semibold text-ink-muted mb-1.5">★ Stars</label>
-						<input name="stars" type="number" min="0" max="50" value="1" class="w-full h-11 px-2 rounded-2xl border border-stone-200 bg-cream/60 text-center font-bold text-sm"/>
+				<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+					<div class="sm:col-span-2 lg:col-span-4">
+						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Chore Title</label>
+						<input name="title" required placeholder="Make bed, Feed dog, Practice piano..." class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
 					</div>
-					<div class="w-14 shrink-0">
-						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Icon</label>
-						@EmojiPicker("icon", "✨", []string{"✨", "🛏️", "🐶", "🦷", "📚", "🧹", "🍽️", "🧺", "🎹", "🚿", "🗑️", "🪴"})
+					<div class="lg:col-span-2">
+						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Member</label>
+						<select name="member_id" required class="w-full h-11 px-3 rounded-2xl border border-stone-200 bg-cream/60 text-sm">
+							for _, m := range data.Members {
+								<option value={ m.ID }>{ m.AvatarEmoji } { m.Name }</option>
+							}
+						</select>
 					</div>
-					<button type="submit" class="flex-1 h-11 px-4 rounded-2xl bg-sage text-white font-semibold text-sm cursor-pointer hover:opacity-90 whitespace-nowrap transition">Save</button>
+					<div class="lg:col-span-2">
+						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Time of Day</label>
+						<select name="time_of_day" class="w-full h-11 px-3 rounded-2xl border border-stone-200 bg-cream/60 text-sm">
+							<option value="morning">Morning</option>
+							<option value="afternoon">Afternoon</option>
+							<option value="evening">Evening</option>
+							<option value="anytime" selected>Anytime</option>
+						</select>
+					</div>
+					<div class="lg:col-span-2">
+						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Schedule</label>
+						<select name="recurrence" x-model="newRecurrence" class="w-full h-11 px-3 rounded-2xl border border-stone-200 bg-cream/60 text-sm">
+							<option value="daily">Daily</option>
+							<option value="weekdays">Weekdays</option>
+							<option value="weekends">Weekends</option>
+							<option value="weekly">Specific Days</option>
+							<option value="once">Today Only</option>
+						</select>
+					</div>
+					<div class="sm:col-span-2 lg:col-span-2 flex gap-2 items-end">
+						<div class="w-16 shrink-0">
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">{ rewardIcon(data.Shell) } { rewardUnit(data.Shell) }</label>
+							<input name="stars" type="number" min="0" max="50" value="1" class="w-full h-11 px-2 rounded-2xl border border-stone-200 bg-cream/60 text-center font-bold text-sm"/>
+						</div>
+						<div class="w-14 shrink-0">
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Icon</label>
+							@EmojiPicker("icon", "✨", []string{"✨", "🛏️", "🐶", "🦷", "📚", "🧹", "🍽️", "🧺", "🎹", "🚿", "🗑️", "🪴"})
+						</div>
+						<button type="submit" class="flex-1 h-11 px-4 rounded-2xl bg-sage text-white font-semibold text-sm cursor-pointer hover:opacity-90 whitespace-nowrap transition">Save</button>
+					</div>
+				</div>
+
+				<!-- Specific Days Picker -->
+				<div x-show="newRecurrence === 'weekly'" x-cloak class="flex items-center gap-2 flex-wrap pt-1">
+					<span class="text-xs font-semibold text-ink-muted mr-1">Repeat on:</span>
+					for _, wd := range []struct{ num, label string }{
+						{"0", "Sun"}, {"1", "Mon"}, {"2", "Tue"}, {"3", "Wed"}, {"4", "Thu"}, {"5", "Fri"}, {"6", "Sat"},
+					} {
+						<label class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cream border border-stone-200/80 text-xs font-semibold text-ink cursor-pointer">
+							<input type="checkbox" name="days_of_week" value={ wd.num } checked?={ wd.num == "1" || wd.num == "3" || wd.num == "5" } class="accent-brand rounded"/>
+							<span>{ wd.label }</span>
+						</label>
+					}
 				</div>
 			</form>
 		</div>
@@ -174,7 +248,7 @@ templ ChoresBoard(data ChoresData) {
 						@EmojiPicker("icon", "🎁", []string{"🎁", "🎮", "🍦", "🍕", "🎬", "🎨", "🚲", "🏊", "🍿", "⭐", "🎟️", "🧸"})
 					</div>
 					<div class="flex-1">
-						<label class="block text-xs font-semibold text-ink-muted mb-1.5">★ Cost</label>
+						<label class="block text-xs font-semibold text-ink-muted mb-1.5">{ rewardIcon(data.Shell) } Cost</label>
 						<input name="star_cost" type="number" min="1" value="10" class="w-full h-11 px-2.5 rounded-2xl border border-stone-200 bg-cream/60 font-bold text-sm text-center"/>
 					</div>
 				</div>
@@ -189,6 +263,176 @@ templ ChoresBoard(data ChoresData) {
 		} else {
 			@choresColumnsView(data)
 		}
+
+		<!-- Edit Chore Modal -->
+		<div
+			x-show="editChore.open"
+			x-cloak
+			class="fixed inset-0 z-40 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+			@click.self="editChore.open = false"
+		>
+			<div class="bg-surface rounded-3xl shadow-2xl border border-stone-200/80 w-full max-w-lg p-6 space-y-4">
+				<div class="flex items-center justify-between">
+					<h3 class="text-lg font-bold text-ink">Edit Chore</h3>
+					<button type="button" @click="editChore.open = false" class="w-9 h-9 rounded-xl bg-cream hover:bg-cream-dark font-bold text-ink-muted cursor-pointer">✕</button>
+				</div>
+				<form method="POST" :action="'/chores/' + editChore.id + '/update'" class="space-y-4">
+					<input type="hidden" name="date" value={ data.DateKey }/>
+					<div class="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+						<div class="sm:col-span-3">
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Chore Title</label>
+							<input name="title" x-model="editChore.title" required class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+						</div>
+						<div>
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Icon</label>
+							<input name="icon" x-model="editChore.icon" maxlength="4" class="w-full h-11 px-2 rounded-2xl border border-stone-200 bg-cream/60 text-center text-lg"/>
+						</div>
+					</div>
+					<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+						<div>
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Member</label>
+							<select name="member_id" x-model="editChore.memberId" class="w-full h-11 px-3 rounded-2xl border border-stone-200 bg-cream/60 text-sm">
+								for _, m := range data.Members {
+									<option value={ m.ID }>{ m.AvatarEmoji } { m.Name }</option>
+								}
+							</select>
+						</div>
+						<div>
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Time of Day</label>
+							<select name="time_of_day" x-model="editChore.timeOfDay" class="w-full h-11 px-3 rounded-2xl border border-stone-200 bg-cream/60 text-sm">
+								<option value="morning">Morning</option>
+								<option value="afternoon">Afternoon</option>
+								<option value="evening">Evening</option>
+								<option value="anytime">Anytime</option>
+							</select>
+						</div>
+					</div>
+					<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+						<div>
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Schedule</label>
+							<select name="recurrence" x-model="editChore.recurrence" class="w-full h-11 px-3 rounded-2xl border border-stone-200 bg-cream/60 text-sm">
+								<option value="daily">Daily</option>
+								<option value="weekdays">Weekdays</option>
+								<option value="weekends">Weekends</option>
+								<option value="weekly">Specific Days</option>
+								<option value="once">Today Only</option>
+							</select>
+						</div>
+						<div>
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">{ rewardIcon(data.Shell) } { rewardUnit(data.Shell) } Value</label>
+							<input name="stars" type="number" min="0" max="50" x-model="editChore.stars" class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 font-bold text-sm"/>
+						</div>
+					</div>
+					<div x-show="editChore.recurrence === 'weekly'" x-cloak class="flex items-center gap-2 flex-wrap">
+						<span class="text-xs font-semibold text-ink-muted mr-1">Days:</span>
+						for _, wd := range []struct{ num int; label string }{
+							{0, "Sun"}, {1, "Mon"}, {2, "Tue"}, {3, "Wed"}, {4, "Thu"}, {5, "Fri"}, {6, "Sat"},
+						} {
+							<label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-cream border border-stone-200/80 text-xs font-semibold text-ink cursor-pointer">
+								<input type="checkbox" name="days_of_week" value={ formatInt(wd.num) } :checked={ fmt.Sprintf("editChore.days.includes(%d)", wd.num) } class="accent-brand rounded"/>
+								<span>{ wd.label }</span>
+							</label>
+						}
+					</div>
+					<div class="flex justify-end gap-2 pt-2">
+						<button type="button" @click="editChore.open = false" class="px-4 py-2.5 rounded-2xl bg-cream hover:bg-cream-dark text-ink-muted font-semibold text-sm cursor-pointer">Cancel</button>
+						<button type="submit" class="px-6 py-2.5 rounded-2xl bg-brand hover:bg-brand-dark text-white font-semibold text-sm cursor-pointer">Save Changes</button>
+					</div>
+				</form>
+			</div>
+		</div>
+
+		<!-- Edit Reward Modal -->
+		<div
+			x-show="editReward.open"
+			x-cloak
+			class="fixed inset-0 z-40 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+			@click.self="editReward.open = false"
+		>
+			<div class="bg-surface rounded-3xl shadow-2xl border border-stone-200/80 w-full max-w-md p-6 space-y-4">
+				<div class="flex items-center justify-between">
+					<h3 class="text-lg font-bold text-ink">Edit Reward</h3>
+					<button type="button" @click="editReward.open = false" class="w-9 h-9 rounded-xl bg-cream hover:bg-cream-dark font-bold text-ink-muted cursor-pointer">✕</button>
+				</div>
+				<form method="POST" :action="'/chores/rewards/' + editReward.id + '/update'" class="space-y-4">
+					<div class="grid grid-cols-4 gap-3 items-end">
+						<div class="col-span-3">
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Reward Title</label>
+							<input name="title" x-model="editReward.title" required class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+						</div>
+						<div>
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Icon</label>
+							<input name="icon" x-model="editReward.icon" maxlength="4" class="w-full h-11 px-2 rounded-2xl border border-stone-200 bg-cream/60 text-center text-lg"/>
+						</div>
+					</div>
+					<div>
+						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Description</label>
+						<input name="description" x-model="editReward.description" placeholder="Optional details" class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+					</div>
+					<div>
+						<label class="block text-xs font-semibold text-ink-muted mb-1.5">{ rewardIcon(data.Shell) } { rewardUnit(data.Shell) } Cost</label>
+						<input name="star_cost" type="number" min="1" x-model="editReward.cost" class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 font-bold text-sm"/>
+					</div>
+					<div class="flex justify-end gap-2 pt-1">
+						<button type="button" @click="editReward.open = false" class="px-4 py-2.5 rounded-2xl bg-cream hover:bg-cream-dark text-ink-muted font-semibold text-sm cursor-pointer">Cancel</button>
+						<button type="submit" class="px-6 py-2.5 rounded-2xl bg-brand hover:bg-brand-dark text-white font-semibold text-sm cursor-pointer">Save Reward</button>
+					</div>
+				</form>
+			</div>
+		</div>
+
+		<!-- Manual Parent Bonus / Adjust Points Modal -->
+		<div
+			x-show="adjustStars.open"
+			x-cloak
+			class="fixed inset-0 z-40 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+			@click.self="adjustStars.open = false"
+		>
+			<div class="bg-surface rounded-3xl shadow-2xl border border-stone-200/80 w-full max-w-md p-6 space-y-4">
+				<div class="flex items-center justify-between">
+					<h3 class="text-lg font-bold text-ink" x-text="'Adjust ' + adjustStars.memberName"></h3>
+					<button type="button" @click="adjustStars.open = false" class="w-9 h-9 rounded-xl bg-cream hover:bg-cream-dark font-bold text-ink-muted cursor-pointer">✕</button>
+				</div>
+				<form method="POST" action="/chores/stars/adjust" class="space-y-4">
+					<input type="hidden" name="member_id" :value="adjustStars.memberId"/>
+					<input type="hidden" name="tab" value={ data.Tab }/>
+					<input type="hidden" name="date" value={ data.DateKey }/>
+					<input type="hidden" name="direction" :value="adjustStars.direction"/>
+					<div class="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-cream">
+						<button
+							type="button"
+							@click="adjustStars.direction = 'bonus'"
+							:class="adjustStars.direction === 'bonus' ? 'bg-sage text-white shadow-xs' : 'text-ink-muted'"
+							class="py-2 rounded-xl text-sm font-bold transition cursor-pointer"
+						>
+							+ Award Bonus
+						</button>
+						<button
+							type="button"
+							@click="adjustStars.direction = 'deduct'"
+							:class="adjustStars.direction === 'deduct' ? 'bg-[#E11D48] text-white shadow-xs' : 'text-ink-muted'"
+							class="py-2 rounded-xl text-sm font-bold transition cursor-pointer"
+						>
+							− Deduct
+						</button>
+					</div>
+					<div class="grid grid-cols-3 gap-3">
+						<div>
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">{ rewardIcon(data.Shell) } Amount</label>
+							<input name="amount" type="number" min="1" max="500" x-model="adjustStars.amount" required class="w-full h-11 px-3 rounded-2xl border border-stone-200 bg-cream/60 text-center font-bold text-sm"/>
+						</div>
+						<div class="col-span-2">
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Reason (Optional)</label>
+							<input name="reason" x-model="adjustStars.reason" placeholder="Helped with yard work..." class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+						</div>
+					</div>
+					<div class="flex justify-end gap-2 pt-1">
+						<button type="button" @click="adjustStars.open = false" class="px-4 py-2.5 rounded-2xl bg-cream hover:bg-cream-dark text-ink-muted font-semibold text-sm cursor-pointer">Cancel</button>
+						<button type="submit" class="px-6 py-2.5 rounded-2xl bg-brand hover:bg-brand-dark text-white font-semibold text-sm cursor-pointer">Apply</button>
+					</div>
+				</form>
+			</div>
+		</div>
 	</div>
 }
 
@@ -215,10 +459,22 @@ templ choresColumnsView(data ChoresData) {
 								</div>
 							</div>
 						</div>
-						<div class="px-3 py-1.5 rounded-2xl bg-amber-100/90 text-amber-900 font-bold text-sm flex items-center gap-1 shadow-xs whitespace-nowrap">
-							<span>★</span>
-							<span>{ formatInt(col.Member.StarBalance) }</span>
-						</div>
+						if data.CanAdmin {
+							<button
+								type="button"
+								@click={ openStarAdjustJS(col.Member) }
+								class="px-3 py-1.5 rounded-2xl bg-amber-100/90 hover:bg-amber-200/80 text-amber-900 font-bold text-sm flex items-center gap-1 shadow-xs whitespace-nowrap cursor-pointer transition"
+								title="Tap to award bonus or adjust balance"
+							>
+								<span>{ rewardIcon(data.Shell) }</span>
+								<span>{ formatInt(col.Member.StarBalance) }</span>
+							</button>
+						} else {
+							<div class="px-3 py-1.5 rounded-2xl bg-amber-100/90 text-amber-900 font-bold text-sm flex items-center gap-1 shadow-xs whitespace-nowrap">
+								<span>{ rewardIcon(data.Shell) }</span>
+								<span>{ formatInt(col.Member.StarBalance) }</span>
+							</div>
+						}
 					</div>
 					if len(col.Chores) > 0 {
 						<div class="w-full h-2 rounded-full bg-white/80 overflow-hidden">
@@ -236,7 +492,7 @@ templ choresColumnsView(data ChoresData) {
 						<div class="text-center py-6 text-xs text-stone-400">No chores scheduled today</div>
 					}
 					for _, c := range col.Chores {
-						<div class="group flex items-center gap-1.5 min-w-0">
+						<div class="group flex items-center gap-1 min-w-0">
 							<button
 								type="button"
 								hx-post={ "/chores/" + c.ID + "/toggle?date=" + data.DateKey }
@@ -269,23 +525,33 @@ templ choresColumnsView(data ChoresData) {
 									<span class={ "shrink-0 px-2 py-1 rounded-xl text-xs font-bold whitespace-nowrap",
 										templ.KV("bg-emerald-100 text-emerald-800", c.Completed),
 										templ.KV("bg-amber-100/90 text-amber-900", !c.Completed) }>
-										+{ formatInt(c.Stars) } ★
+										+{ formatInt(c.Stars) } { rewardIcon(data.Shell) }
 									</span>
 								}
 							</button>
 							if data.CanAdmin {
-								<form method="POST" action={ templ.SafeURL("/chores/" + c.ID + "/delete?date=" + data.DateKey) } class="shrink-0">
+								<div class="flex flex-col gap-0.5 shrink-0">
 									<button
-										type="submit"
-										data-confirm-title="Delete Chore?"
-										data-confirm="Remove this chore from the daily board? Existing stars won't be removed."
-										data-confirm-btn="Delete"
-										class="w-7 h-7 rounded-xl text-stone-300 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center cursor-pointer transition"
-										title="Delete chore"
+										type="button"
+										@click={ openChoreEditJS(c) }
+										class="w-7 h-7 rounded-lg text-stone-400 hover:text-ink hover:bg-cream-dark flex items-center justify-center cursor-pointer transition"
+										title="Edit chore"
 									>
-										@NavIcon("trash", "w-4 h-4")
+										@NavIcon("pencil", "w-3.5 h-3.5")
 									</button>
-								</form>
+									<form method="POST" action={ templ.SafeURL("/chores/" + c.ID + "/delete?date=" + data.DateKey) }>
+										<button
+											type="submit"
+											data-confirm-title="Delete Chore?"
+											data-confirm="Remove this chore from the daily board? Existing points won't be removed."
+											data-confirm-btn="Delete"
+											class="w-7 h-7 rounded-lg text-stone-400 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center cursor-pointer transition"
+											title="Delete chore"
+										>
+											@NavIcon("trash", "w-3.5 h-3.5")
+										</button>
+									</form>
+								</div>
 							}
 						</div>
 					}
@@ -304,7 +570,18 @@ templ rewardsStoreView(data ChoresData) {
 						<span class="text-2xl">{ m.AvatarEmoji }</span>
 						<span class="font-bold text-sm text-ink truncate">{ m.Name }</span>
 					</div>
-					<span class="px-3 py-1 rounded-xl bg-amber-100 text-amber-900 font-bold text-sm whitespace-nowrap">★ { formatInt(m.StarBalance) }</span>
+					if data.CanAdmin {
+						<button
+							type="button"
+							@click={ openStarAdjustJS(m) }
+							class="px-3 py-1 rounded-xl bg-amber-100 hover:bg-amber-200/80 text-amber-900 font-bold text-sm whitespace-nowrap cursor-pointer transition"
+							title="Tap to award bonus or adjust balance"
+						>
+							{ rewardIcon(data.Shell) } { formatInt(m.StarBalance) }
+						</button>
+					} else {
+						<span class="px-3 py-1 rounded-xl bg-amber-100 text-amber-900 font-bold text-sm whitespace-nowrap">{ rewardIcon(data.Shell) } { formatInt(m.StarBalance) }</span>
+					}
 				</div>
 			}
 		</div>
@@ -314,39 +591,47 @@ templ rewardsStoreView(data ChoresData) {
 				<div class="sm:col-span-2 lg:col-span-3 bg-surface rounded-3xl border border-stone-200/75 card-soft p-10 text-center space-y-2">
 					<div class="text-4xl">🎁</div>
 					<div class="font-bold text-lg text-ink">No rewards in the store yet</div>
-					<p class="text-sm text-ink-muted">Tap "+ Add Reward" to set up star rewards like extra screen time, ice cream trips, or picking movie night.</p>
+					<p class="text-sm text-ink-muted">Tap "+ Add Reward" to set up rewards like extra screen time, ice cream trips, or picking movie night.</p>
 				</div>
 			}
 			for _, r := range data.Rewards {
 				<div class="bg-surface rounded-3xl border border-stone-200/75 card-soft p-5 flex flex-col justify-between gap-4">
 					<div class="flex items-start justify-between gap-3">
-						<div class="flex items-center gap-3">
+						<div class="flex items-center gap-3 min-w-0">
 							<div class="w-12 h-12 rounded-2xl bg-amber-50 flex items-center justify-center text-2xl shrink-0">{ r.Icon }</div>
-							<div>
-								<h3 class="font-bold text-ink text-base">{ r.Title }</h3>
+							<div class="min-w-0">
+								<h3 class="font-bold text-ink text-base truncate">{ r.Title }</h3>
 								if r.Description != "" {
 									<p class="text-xs text-ink-muted mt-0.5">{ r.Description }</p>
 								}
 							</div>
 						</div>
-						<span class="shrink-0 px-3 py-1 rounded-xl bg-amber-100 text-amber-900 font-bold text-sm whitespace-nowrap">★ { formatInt(r.StarCost) }</span>
+						<span class="shrink-0 px-3 py-1 rounded-xl bg-amber-100 text-amber-900 font-bold text-sm whitespace-nowrap">{ rewardIcon(data.Shell) } { formatInt(r.StarCost) }</span>
 					</div>
 
 					<form method="POST" action={ templ.SafeURL("/chores/rewards/" + r.ID + "/redeem") } class="flex items-center gap-2 pt-3 border-t border-stone-100">
-						<select name="member_id" class="flex-1 min-w-0 px-3 py-2 rounded-xl border border-stone-200 bg-cream/60 text-sm font-medium">
+						<select name="member_id" class="flex-1 min-w-0 h-10 px-3 rounded-xl border border-stone-200 bg-cream/60 text-sm font-medium">
 							for _, m := range data.Members {
-								<option value={ m.ID }>{ m.AvatarEmoji } { m.Name } (★ { formatInt(m.StarBalance) })</option>
+								<option value={ m.ID }>{ m.AvatarEmoji } { m.Name } ({ rewardIcon(data.Shell) } { formatInt(m.StarBalance) })</option>
 							}
 						</select>
-						<button type="submit" class="px-4 py-2 rounded-xl bg-brand hover:bg-brand-dark text-white font-semibold text-sm cursor-pointer whitespace-nowrap">Redeem</button>
+						<button type="submit" class="h-10 px-4 rounded-xl bg-brand hover:bg-brand-dark text-white font-semibold text-sm cursor-pointer whitespace-nowrap">Redeem</button>
 						if data.CanAdmin {
+							<button
+								type="button"
+								@click={ openRewardEditJS(r) }
+								class="w-9 h-10 rounded-xl text-stone-400 hover:text-ink hover:bg-cream-dark flex items-center justify-center cursor-pointer transition"
+								title="Edit reward"
+							>
+								@NavIcon("pencil", "w-4 h-4")
+							</button>
 							<button
 								type="submit"
 								formaction={ "/chores/rewards/" + r.ID + "/delete" }
 								data-confirm-title="Delete Reward?"
 								data-confirm="Remove this reward from the Reward Store?"
 								data-confirm-btn="Delete"
-								class="p-2 rounded-xl text-stone-300 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+								class="w-9 h-10 rounded-xl text-stone-400 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center cursor-pointer transition"
 								title="Delete reward"
 							>
 								@NavIcon("trash", "w-4 h-4")
@@ -359,16 +644,26 @@ templ rewardsStoreView(data ChoresData) {
 
 		if len(data.Redemptions) > 0 {
 			<div class="bg-surface rounded-3xl border border-stone-200/75 card-soft p-5 space-y-3">
-				<h3 class="font-bold text-ink">Recent Reward Redemptions</h3>
+				<h3 class="font-bold text-ink">Recent { rewardUnit(data.Shell) } Activity</h3>
 				<div class="divide-y divide-stone-100">
 					for _, red := range data.Redemptions {
-						<div class="py-2.5 flex items-center justify-between text-sm">
-							<div>
+						<div class="py-2.5 flex items-center justify-between gap-2 text-sm">
+							<div class="min-w-0 truncate">
 								<span class="font-bold">{ red.MemberEmoji } { red.MemberName }</span>
-								<span class="text-ink-muted"> redeemed </span>
+								if red.Kind == "bonus" {
+									<span class="text-ink-muted"> earned bonus: </span>
+								} else if red.Kind == "deduct" {
+									<span class="text-ink-muted"> adjusted: </span>
+								} else {
+									<span class="text-ink-muted"> redeemed </span>
+								}
 								<span class="font-semibold text-ink">{ red.RewardTitle }</span>
 							</div>
-							<span class="text-xs font-bold text-amber-800">-{ formatInt(red.StarsSpent) } ★ · { red.RedeemedAt.Format("Jan 2") }</span>
+							if red.Kind == "bonus" {
+								<span class="shrink-0 text-xs font-bold text-emerald-700">+{ formatInt(red.StarsSpent) } { rewardIcon(data.Shell) } · { red.RedeemedAt.Format("Jan 2") }</span>
+							} else {
+								<span class="shrink-0 text-xs font-bold text-amber-800">-{ formatInt(red.StarsSpent) } { rewardIcon(data.Shell) } · { red.RedeemedAt.Format("Jan 2") }</span>
+							}
 						</div>
 					}
 				</div>

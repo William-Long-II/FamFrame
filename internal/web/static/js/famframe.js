@@ -9,6 +9,7 @@
   window.famFrameApp = function (cfg) {
     return {
       timezone: cfg.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone,
+      clock24h: Boolean(cfg.clock24h),
       screensaverMinutes: Number(cfg.screensaverMinutes || 0),
       screensaverIntervalSec: Math.max(5, Number(cfg.screensaverIntervalSec || 15)),
       sleepEnabled: Boolean(cfg.sleepEnabled),
@@ -121,11 +122,11 @@
       updateClock() {
         const now = new Date();
         try {
-          this.clockText = new Intl.DateTimeFormat('en-US', {
+          this.clockText = new Intl.DateTimeFormat(this.clock24h ? 'en-GB' : 'en-US', {
             timeZone: this.timezone,
-            hour: 'numeric',
+            hour: this.clock24h ? '2-digit' : 'numeric',
             minute: '2-digit',
-            hour12: true
+            hour12: !this.clock24h
           }).format(now);
           this.dateText = new Intl.DateTimeFormat('en-US', {
             timeZone: this.timezone,

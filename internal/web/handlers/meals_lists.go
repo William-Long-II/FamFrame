@@ -97,6 +97,23 @@ func (s *Server) handleRecipeCreate(w http.ResponseWriter, r *http.Request) {
 	redirectWithFlash(w, r, target, "Recipe saved!", "")
 }
 
+func (s *Server) handleRecipeUpdate(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	rawIng := strings.Split(r.FormValue("ingredients"), "\n")
+	err := s.Meals.UpdateRecipe(
+		r.Context(), p.HouseholdID, r.PathValue("id"),
+		r.FormValue("title"), r.FormValue("category"),
+		r.FormValue("notes"), r.FormValue("source_url"),
+		rawIng,
+	)
+	target := "/meals?week=" + r.FormValue("week")
+	if err != nil {
+		redirectWithFlash(w, r, target, "", err.Error())
+		return
+	}
+	redirectWithFlash(w, r, target, "Recipe updated!", "")
+}
+
 func (s *Server) handleRecipeDelete(w http.ResponseWriter, r *http.Request) {
 	p := auth.FromContext(r.Context())
 	_ = s.Meals.DeleteRecipe(r.Context(), p.HouseholdID, r.PathValue("id"))
@@ -177,6 +194,16 @@ func (s *Server) handleListCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, "/lists?list="+l.ID, http.StatusSeeOther)
+}
+
+func (s *Server) handleListUpdate(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	listID := r.PathValue("id")
+	if err := s.Lists.UpdateList(r.Context(), p.HouseholdID, listID, r.FormValue("name"), r.FormValue("kind"), r.FormValue("icon")); err != nil {
+		redirectWithFlash(w, r, "/lists?list="+listID, "", err.Error())
+		return
+	}
+	redirectWithFlash(w, r, "/lists?list="+listID, "List updated!", "")
 }
 
 func (s *Server) handleListDelete(w http.ResponseWriter, r *http.Request) {

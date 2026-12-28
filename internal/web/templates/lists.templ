@@ -64,8 +64,8 @@ templ ListsBoard(data ListsData) {
 		hx-trigger="ff:lists from:body"
 		hx-swap="outerHTML"
 		class="space-y-4 max-w-4xl mx-auto"
-		x-data="{ showNewList: false, showCompleteTrip: false, copiedList: false }"
-		@keydown.escape.window="showNewList = false; showCompleteTrip = false"
+		x-data="{ showNewList: false, showCompleteTrip: false, showEditList: false, copiedList: false }"
+		@keydown.escape.window="showNewList = false; showCompleteTrip = false; showEditList = false"
 	>
 		<!-- List Selector Tabs -->
 		<div class="flex items-center justify-between gap-2.5 flex-wrap">
@@ -176,6 +176,15 @@ templ ListsBoard(data ListsData) {
 								</button>
 							</form>
 						}
+
+						<button
+							type="button"
+							@click="showEditList = true"
+							class="w-8 h-8 rounded-xl text-stone-400 hover:text-ink hover:bg-cream-dark flex items-center justify-center cursor-pointer transition"
+							title="Edit list name, type, or icon"
+						>
+							@NavIcon("pencil", "w-4 h-4")
+						</button>
 
 						if len(data.Lists) > 1 {
 							<form method="POST" action={ templ.SafeURL("/lists/" + data.ActiveList.ID + "/delete") }>
@@ -410,6 +419,46 @@ templ ListsBoard(data ListsData) {
 					</div>
 				</section>
 			}
+
+			<!-- Edit Active List Modal -->
+			<div
+				x-show="showEditList"
+				x-cloak
+				class="fixed inset-0 z-40 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+				@click.self="showEditList = false"
+			>
+				<div class="bg-surface rounded-3xl shadow-2xl border border-stone-200/80 w-full max-w-md p-6 space-y-4">
+					<div class="flex items-center justify-between">
+						<h3 class="text-lg font-bold text-ink">Edit List</h3>
+						<button type="button" @click="showEditList = false" class="w-9 h-9 rounded-xl bg-cream hover:bg-cream-dark font-bold text-ink-muted cursor-pointer">✕</button>
+					</div>
+					<form method="POST" action={ templ.SafeURL("/lists/" + data.ActiveList.ID + "/update") } class="space-y-4">
+						<div class="grid grid-cols-4 gap-3 items-end">
+							<div class="col-span-3">
+								<label class="block text-xs font-semibold text-ink-muted mb-1.5">List / Store Name</label>
+								<input name="name" value={ data.ActiveList.Name } required class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+							</div>
+							<div>
+								<label class="block text-xs font-semibold text-ink-muted mb-1.5">Icon</label>
+								@EmojiPicker("icon", data.ActiveList.Icon, []string{"🛒", "🏪", "🎯", "📦", "🥬", "🥩", "🧰", "💊", "✅", "🧳", "🏠", "📝"})
+							</div>
+						</div>
+						<div>
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">List Type</label>
+							<select name="kind" class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm">
+								<option value="grocery" selected?={ data.ActiveList.Kind == "grocery" }>Shopping / Store (with Trips &amp; Staples)</option>
+								<option value="todo" selected?={ data.ActiveList.Kind == "todo" }>To-Do List</option>
+								<option value="packing" selected?={ data.ActiveList.Kind == "packing" }>Packing List</option>
+								<option value="custom" selected?={ data.ActiveList.Kind == "custom" }>General List</option>
+							</select>
+						</div>
+						<div class="flex justify-end gap-2 pt-1">
+							<button type="button" @click="showEditList = false" class="px-4 py-2.5 rounded-2xl bg-cream hover:bg-cream-dark text-ink-muted font-semibold text-sm cursor-pointer">Cancel</button>
+							<button type="submit" class="px-6 py-2.5 rounded-2xl bg-brand hover:bg-brand-dark text-white font-semibold text-sm cursor-pointer">Save List</button>
+						</div>
+					</form>
+				</div>
+			</div>
 
 			<!-- Complete Shopping Trip Modal -->
 			if data.ActiveList.Kind == "grocery" {

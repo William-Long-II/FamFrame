@@ -28,6 +28,7 @@ func shellAlpineConfig(h *auth.Household, isKiosk bool) string {
 	}
 	if h != nil {
 		m["timezone"] = h.Timezone
+		m["clock24h"] = h.Clock24h
 		m["screensaverMinutes"] = h.ScreensaverMinutes
 		m["screensaverIntervalSec"] = h.ScreensaverIntervalSec
 		m["sleepEnabled"] = h.SleepEnabled
@@ -36,6 +37,13 @@ func shellAlpineConfig(h *auth.Household, isKiosk bool) string {
 	}
 	b, _ := json.Marshal(m)
 	return "famFrameApp(" + string(b) + ")"
+}
+
+func shellAccent(h *auth.Household) string {
+	if h != nil && h.AccentColor != "" {
+		return h.AccentColor
+	}
+	return "terracotta"
 }
 
 templ BaseHead(title string) {
@@ -96,7 +104,7 @@ templ AuthPage(title string) {
 
 templ AppShell(props ShellProps) {
 	<!DOCTYPE html>
-	<html lang="en">
+	<html lang="en" data-accent={ shellAccent(props.Household) }>
 		@BaseHead(props.Title)
 		<body
 			class="min-h-screen bg-cream text-ink antialiased select-none"

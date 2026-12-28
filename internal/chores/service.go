@@ -42,6 +42,7 @@ type Redemption struct {
 	MemberEmoji string
 	RewardTitle string
 	StarsSpent  int
+	Kind        string // "redeem", "bonus", "deduct"
 	RedeemedAt  time.Time
 }
 
@@ -139,6 +140,32 @@ func (s *Service) Create(ctx context.Context, householdID, memberID, title, icon
 		INSERT INTO chores (household_id, member_id, title, icon, time_of_day, stars, recurrence, days_of_week, due_date)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 	`, householdID, memberID, title, icon, timeOfDay, stars, recurrence, days, dueDate)
+	if err == nil && s.broker != nil {
+		s.broker.Publish(householdID, "chores", "refresh")
+	}
+	return err
+}
+
+func (s *Service) Update(ctx context.Context, householdID, choreID, memberID, title, icon, timeOfDay, recurrence string, stars int, days []int16, dueDate *time.Time) error {
+	title = strings.TrimSpace(title)
+	if title == "" || memberID == "" {
+		return errors.New("chore title and family member are required")
+	}
+	if icon == "" {
+		icon = "✨"
+	}
+	if stars < 0 {
+		stars = 0
+	}
+	if len(days) == 0 {
+		days = []int16{0, 1, 2, 3, 4, 5, 6}
+	}
+	_, err := s.db.Exec(ctx, `
+		UPDATE chores
+		SET member_id = $1, title = $2, icon = $3, time_of_day = $4,
+		    stars = $5, recurrence = $6, days_of_week = $7, due_date = $8
+		WHERE id = $9 AND household_id = $10
+	`, memberID, title, icon, timeOfDay, stars, recurrence, days, dueDate, choreID, householdID)
 	if err == nil && s.broker != nil {
 		s.broker.Publish(householdID, "chores", "refresh")
 	}
@@ -269,6 +296,75 @@ func (s *Service) CreateReward(ctx context.Context, householdID, title, descript
 	return err
 }
 
+func (s *Service) UpdateReward(ctx context.Context, householdID, rewardID, title, description, icon string, starCost int) error {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return errors.New("reward title is required")
+	}
+	if icon == "" {
+		icon = "🎁"
+	}
+	if starCost < 1 {
+		starCost = 1
+	}
+	_, err := s.db.Exec(ctx, `
+		UPDATE rewards
+		SET title = $1, description = $2, icon = $3, star_cost = $4
+		WHERE id = $5 AND household_id = $6
+	`, title, strings.TrimSpace(description), icon, starCost, rewardID, householdID)
+	if err == nil && s.broker != nil {
+		s.broker.Publish(householdID, "chores", "refresh")
+	}
+	return err
+}
+
+func (s *Service) AdjustStars(ctx context.Context, householdID, memberID string, delta int, reason string) error {
+	if delta == 0 {
+		return errors.New("adjustment amount must be non-zero")
+	}
+	reason = strings.TrimSpace(reason)
+	kind := "bonus"
+	amount := delta
+	if delta < 0 {
+		kind = "deduct"
+		amount = -delta
+	}
+	if reason == "" {
+		if kind == "bonus" {
+			reason = "Parent bonus"
+		} else {
+			reason = "Parent adjustment"
+		}
+	}
+
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	if _, err := tx.Exec(ctx, `
+		UPDATE family_members
+		SET star_balance = GREATEST(0, star_balance + $1)
+		WHERE id = $2 AND household_id = $3
+	`, delta, memberID, householdID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO reward_redemptions (household_id, member_id, reward_title, stars_spent, kind)
+		VALUES ($1, $2, $3, $4, $5)
+	`, householdID, memberID, reason, amount, kind); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	if s.broker != nil {
+		s.broker.Publish(householdID, "chores", "refresh")
+	}
+	return nil
+}
+
 func (s *Service) DeleteReward(ctx context.Context, householdID, rewardID string) error {
 	_, err := s.db.Exec(ctx, `DELETE FROM rewards WHERE id = $1 AND household_id = $2`, rewardID, householdID)
 	if err == nil && s.broker != nil {
@@ -323,7 +419,7 @@ func (s *Service) ListRedemptions(ctx context.Context, householdID string, limit
 		limit = 15
 	}
 	rows, err := s.db.Query(ctx, `
-		SELECT r.id, r.member_id, m.name, m.avatar_emoji, r.reward_title, r.stars_spent, r.redeemed_at
+		SELECT r.id, r.member_id, m.name, m.avatar_emoji, r.reward_title, r.stars_spent, COALESCE(r.kind, 'redeem'), r.redeemed_at
 		FROM reward_redemptions r
 		JOIN family_members m ON m.id = r.member_id
 		WHERE r.household_id = $1
@@ -338,7 +434,7 @@ func (s *Service) ListRedemptions(ctx context.Context, householdID string, limit
 	var list []Redemption
 	for rows.Next() {
 		var item Redemption
-		if err := rows.Scan(&item.ID, &item.MemberID, &item.MemberName, &item.MemberEmoji, &item.RewardTitle, &item.StarsSpent, &item.RedeemedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.MemberID, &item.MemberName, &item.MemberEmoji, &item.RewardTitle, &item.StarsSpent, &item.Kind, &item.RedeemedAt); err != nil {
 			return nil, err
 		}
 		list = append(list, item)

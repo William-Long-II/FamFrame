@@ -56,6 +56,43 @@ html.dark {
   --color-rose-900: #FFE4E6;
 }
 
+/* Accent Theme Palettes (Light + Dark) */
+html[data-accent="sage"] {
+  --color-brand: #2F7D62;
+  --color-brand-dark: #23624C;
+}
+html.dark[data-accent="sage"] {
+  --color-brand: #3BA27E;
+  --color-brand-dark: #2E8A6A;
+}
+
+html[data-accent="ocean"] {
+  --color-brand: #2563EB;
+  --color-brand-dark: #1D4ED8;
+}
+html.dark[data-accent="ocean"] {
+  --color-brand: #4B83F6;
+  --color-brand-dark: #3B71E8;
+}
+
+html[data-accent="plum"] {
+  --color-brand: #7C3AED;
+  --color-brand-dark: #6D28D9;
+}
+html.dark[data-accent="plum"] {
+  --color-brand: #9B66F7;
+  --color-brand-dark: #844DF0;
+}
+
+html[data-accent="amber"] {
+  --color-brand: #C77B08;
+  --color-brand-dark: #A86404;
+}
+html.dark[data-accent="amber"] {
+  --color-brand: #E89B25;
+  --color-brand-dark: #D18716;
+}
+
 @layer base {
   html, body {
     background-color: var(--color-cream);

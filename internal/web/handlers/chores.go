@@ -86,12 +86,24 @@ func (s *Server) handleChores(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, templates.ChoresPage(data))
 }
 
+func parseDaysOfWeek(r *http.Request) []int16 {
+	_ = r.ParseForm()
+	var days []int16
+	for _, s := range r.Form["days_of_week"] {
+		if d, err := strconv.Atoi(s); err == nil && d >= 0 && d <= 6 {
+			days = append(days, int16(d))
+		}
+	}
+	return days
+}
+
 func (s *Server) handleChoreCreate(w http.ResponseWriter, r *http.Request) {
 	p := auth.FromContext(r.Context())
 	_, loc := s.shellProps(r, "Chores", "chores")
 	stars, _ := strconv.Atoi(r.FormValue("stars"))
 	recurrence := r.FormValue("recurrence")
 	dateStr := r.FormValue("date")
+	days := parseDaysOfWeek(r)
 	var dueDate *time.Time
 	if recurrence == "once" {
 		if d, err := time.ParseInLocation("2006-01-02", dateStr, loc); err == nil {
@@ -101,7 +113,7 @@ func (s *Server) handleChoreCreate(w http.ResponseWriter, r *http.Request) {
 	err := s.Chores.Create(
 		r.Context(), p.HouseholdID,
 		r.FormValue("member_id"), r.FormValue("title"), r.FormValue("icon"),
-		r.FormValue("time_of_day"), recurrence, stars, nil, dueDate,
+		r.FormValue("time_of_day"), recurrence, stars, days, dueDate,
 	)
 	target := "/chores?date=" + dateStr
 	if err != nil {
@@ -109,6 +121,32 @@ func (s *Server) handleChoreCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, target, http.StatusSeeOther)
+}
+
+func (s *Server) handleChoreUpdate(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	_, loc := s.shellProps(r, "Chores", "chores")
+	stars, _ := strconv.Atoi(r.FormValue("stars"))
+	recurrence := r.FormValue("recurrence")
+	dateStr := r.FormValue("date")
+	days := parseDaysOfWeek(r)
+	var dueDate *time.Time
+	if recurrence == "once" {
+		if d, err := time.ParseInLocation("2006-01-02", dateStr, loc); err == nil {
+			dueDate = &d
+		}
+	}
+	err := s.Chores.Update(
+		r.Context(), p.HouseholdID, r.PathValue("id"),
+		r.FormValue("member_id"), r.FormValue("title"), r.FormValue("icon"),
+		r.FormValue("time_of_day"), recurrence, stars, days, dueDate,
+	)
+	target := "/chores?date=" + dateStr
+	if err != nil {
+		redirectWithFlash(w, r, target, "", err.Error())
+		return
+	}
+	redirectWithFlash(w, r, target, "Chore updated.", "")
 }
 
 func (s *Server) handleChoreToggle(w http.ResponseWriter, r *http.Request) {
@@ -143,6 +181,41 @@ func (s *Server) handleRewardCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	redirectWithFlash(w, r, "/chores?tab=rewards", "Reward added to store!", "")
+}
+
+func (s *Server) handleRewardUpdate(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	cost, _ := strconv.Atoi(r.FormValue("star_cost"))
+	if err := s.Chores.UpdateReward(r.Context(), p.HouseholdID, r.PathValue("id"), r.FormValue("title"), r.FormValue("description"), r.FormValue("icon"), cost); err != nil {
+		redirectWithFlash(w, r, "/chores?tab=rewards", "", err.Error())
+		return
+	}
+	redirectWithFlash(w, r, "/chores?tab=rewards", "Reward updated!", "")
+}
+
+func (s *Server) handleStarsAdjust(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	amount, _ := strconv.Atoi(r.FormValue("amount"))
+	if amount <= 0 {
+		amount = 1
+	}
+	delta := amount
+	if r.FormValue("direction") == "deduct" {
+		delta = -amount
+	}
+	tab := r.FormValue("tab")
+	if tab != "rewards" {
+		tab = "board"
+	}
+	target := "/chores?tab=" + tab
+	if ds := r.FormValue("date"); ds != "" {
+		target += "&date=" + ds
+	}
+	if err := s.Chores.AdjustStars(r.Context(), p.HouseholdID, r.FormValue("member_id"), delta, r.FormValue("reason")); err != nil {
+		redirectWithFlash(w, r, target, "", err.Error())
+		return
+	}
+	redirectWithFlash(w, r, target, "Balance updated!", "")
 }
 
 func (s *Server) handleRewardRedeem(w http.ResponseWriter, r *http.Request) {

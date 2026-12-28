@@ -72,6 +72,10 @@ type Household struct {
 	SleepStart             string
 	SleepEnd               string
 	HasParentPIN           bool
+	AccentColor            string
+	Clock24h               bool
+	RewardUnit             string
+	RewardIcon             string
 }
 
 type KioskDevice struct {
@@ -384,29 +388,52 @@ func (s *Service) GetHousehold(ctx context.Context, householdID string) (*Househ
 	var pinHash string
 	err := s.db.QueryRow(ctx, `
 		SELECT id, name, timezone, weather_city, weather_lat, weather_lon, temp_unit,
-		       screensaver_minutes, screensaver_interval_sec, sleep_enabled, sleep_start, sleep_end, parent_pin_hash
+		       screensaver_minutes, screensaver_interval_sec, sleep_enabled, sleep_start, sleep_end, parent_pin_hash,
+		       accent_color, clock_24h, reward_unit, reward_icon
 		FROM households WHERE id = $1
 	`, householdID).Scan(
 		&h.ID, &h.Name, &h.Timezone, &h.WeatherCity, &h.WeatherLat, &h.WeatherLon, &h.TempUnit,
 		&h.ScreensaverMinutes, &h.ScreensaverIntervalSec, &h.SleepEnabled, &h.SleepStart, &h.SleepEnd, &pinHash,
+		&h.AccentColor, &h.Clock24h, &h.RewardUnit, &h.RewardIcon,
 	)
 	if err != nil {
 		return nil, err
 	}
 	h.HasParentPIN = pinHash != ""
+	if h.AccentColor == "" {
+		h.AccentColor = "terracotta"
+	}
+	if h.RewardUnit == "" {
+		h.RewardUnit = "Stars"
+	}
+	if h.RewardIcon == "" {
+		h.RewardIcon = "★"
+	}
 	return &h, nil
 }
 
 func (s *Service) UpdateHouseholdSettings(ctx context.Context, h Household) error {
+	if h.AccentColor == "" {
+		h.AccentColor = "terracotta"
+	}
+	if strings.TrimSpace(h.RewardUnit) == "" {
+		h.RewardUnit = "Stars"
+	}
+	if strings.TrimSpace(h.RewardIcon) == "" {
+		h.RewardIcon = "★"
+	}
 	_, err := s.db.Exec(ctx, `
 		UPDATE households
 		SET name = $1, timezone = $2, weather_city = $3, weather_lat = $4, weather_lon = $5,
 		    temp_unit = $6, screensaver_minutes = $7, screensaver_interval_sec = $8,
-		    sleep_enabled = $9, sleep_start = $10, sleep_end = $11
-		WHERE id = $12
+		    sleep_enabled = $9, sleep_start = $10, sleep_end = $11,
+		    accent_color = $12, clock_24h = $13, reward_unit = $14, reward_icon = $15
+		WHERE id = $16
 	`, h.Name, h.Timezone, h.WeatherCity, h.WeatherLat, h.WeatherLon,
 		h.TempUnit, h.ScreensaverMinutes, h.ScreensaverIntervalSec,
-		h.SleepEnabled, h.SleepStart, h.SleepEnd, h.ID)
+		h.SleepEnabled, h.SleepStart, h.SleepEnd,
+		h.AccentColor, h.Clock24h, strings.TrimSpace(h.RewardUnit), strings.TrimSpace(h.RewardIcon),
+		h.ID)
 	return err
 }
 

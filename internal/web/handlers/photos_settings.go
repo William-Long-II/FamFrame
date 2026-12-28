@@ -167,6 +167,16 @@ func (s *Server) handleUpdateHousehold(w http.ResponseWriter, r *http.Request) {
 	if v := r.FormValue("sleep_end"); v != "" {
 		cur.SleepEnd = v
 	}
+	if v := strings.TrimSpace(r.FormValue("accent_color")); v != "" {
+		cur.AccentColor = v
+	}
+	cur.Clock24h = r.FormValue("clock_24h") == "1"
+	if v := strings.TrimSpace(r.FormValue("reward_unit")); v != "" {
+		cur.RewardUnit = v
+	}
+	if v := strings.TrimSpace(r.FormValue("reward_icon")); v != "" {
+		cur.RewardIcon = v
+	}
 
 	newCity := strings.TrimSpace(r.FormValue("weather_city"))
 	if newCity == "" {
@@ -216,6 +226,21 @@ func (s *Server) handleMemberCreate(w http.ResponseWriter, r *http.Request) {
 	s.Broker.Publish(p.HouseholdID, "chores", "refresh")
 	s.Broker.Publish(p.HouseholdID, "calendar", "refresh")
 	redirectWithFlash(w, r, "/settings", "Family member added!", "")
+}
+
+func (s *Server) handleMemberUpdate(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	if err := s.Members.Update(
+		r.Context(), p.HouseholdID, r.PathValue("id"),
+		r.FormValue("name"), r.FormValue("color"),
+		r.FormValue("avatar_emoji"), r.FormValue("role"),
+	); err != nil {
+		redirectWithFlash(w, r, "/settings", "", err.Error())
+		return
+	}
+	s.Broker.Publish(p.HouseholdID, "chores", "refresh")
+	s.Broker.Publish(p.HouseholdID, "calendar", "refresh")
+	redirectWithFlash(w, r, "/settings", "Family member updated!", "")
 }
 
 func (s *Server) handleMemberDelete(w http.ResponseWriter, r *http.Request) {
