@@ -99,6 +99,33 @@ func (s *Server) handlePhotoRotate(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/photos", http.StatusSeeOther)
 }
 
+func (s *Server) handlePhotoFrameSettings(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	cur, err := s.Auth.GetHousehold(r.Context(), p.HouseholdID)
+	if err != nil {
+		redirectWithFlash(w, r, "/photos", "", err.Error())
+		return
+	}
+	if v, err := strconv.Atoi(r.FormValue("screensaver_interval_sec")); err == nil && v >= 5 && v <= 300 {
+		cur.ScreensaverIntervalSec = v
+	}
+	if v, err := strconv.Atoi(r.FormValue("screensaver_minutes")); err == nil && v >= 0 && v <= 120 {
+		cur.ScreensaverMinutes = v
+	}
+	if v := strings.TrimSpace(r.FormValue("screensaver_order")); v == "random" || v == "newest" || v == "oldest" {
+		cur.ScreensaverOrder = v
+	}
+	if v := strings.TrimSpace(r.FormValue("screensaver_fit")); v == "blur_fit" || v == "cover" || v == "contain" {
+		cur.ScreensaverFit = v
+	}
+	if err := s.Auth.UpdateHouseholdSettings(r.Context(), *cur); err != nil {
+		redirectWithFlash(w, r, "/photos", "", err.Error())
+		return
+	}
+	s.Broker.Publish(p.HouseholdID, "settings", "refresh")
+	redirectWithFlash(w, r, "/photos", "Slideshow settings saved!", "")
+}
+
 func (s *Server) handlePhotoDelete(w http.ResponseWriter, r *http.Request) {
 	p := auth.FromContext(r.Context())
 	_ = s.Photos.Delete(r.Context(), p.HouseholdID, r.PathValue("id"))
@@ -209,6 +236,9 @@ func (s *Server) handleUpdateHousehold(w http.ResponseWriter, r *http.Request) {
 	}
 	if v := strings.TrimSpace(r.FormValue("screensaver_fit")); v == "blur_fit" || v == "cover" || v == "contain" {
 		cur.ScreensaverFit = v
+	}
+	if v := strings.TrimSpace(r.FormValue("screensaver_order")); v == "random" || v == "newest" || v == "oldest" {
+		cur.ScreensaverOrder = v
 	}
 
 	newCity := strings.TrimSpace(r.FormValue("weather_city"))

@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"io/fs"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"time"
@@ -150,6 +151,7 @@ func (s *Server) Routes() http.Handler {
 	authed.HandleFunc("POST /photos/albums", s.handleAlbumCreate)
 	authed.HandleFunc("POST /photos/albums/{id}/toggle-screensaver", s.requireAdmin(s.handleAlbumToggleScreensaver))
 	authed.HandleFunc("POST /photos/upload", s.handlePhotoUpload)
+	authed.HandleFunc("POST /photos/settings", s.requireAdmin(s.handlePhotoFrameSettings))
 	authed.HandleFunc("POST /photos/{id}/rotate", s.requireAdmin(s.handlePhotoRotate))
 	authed.HandleFunc("POST /photos/{id}/delete", s.requireAdmin(s.handlePhotoDelete))
 	authed.HandleFunc("GET /photos/file/{filename}", s.handlePhotoFile)
@@ -251,7 +253,25 @@ func (s *Server) handleScreensaverAPI(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	photoList, _ := s.Photos.ListScreensaverPhotos(r.Context(), p.HouseholdID)
+	order := "random"
+	intervalSec := 15
+	fit := "blur_fit"
+	if h != nil {
+		order = h.ScreensaverOrder
+		if h.ScreensaverIntervalSec >= 5 {
+			intervalSec = h.ScreensaverIntervalSec
+		}
+		if h.ScreensaverFit != "" {
+			fit = h.ScreensaverFit
+		}
+	}
+
+	photoList, _ := s.Photos.ListScreensaverPhotos(r.Context(), p.HouseholdID, order)
+	if order == "random" && len(photoList) > 1 {
+		rand.Shuffle(len(photoList), func(i, j int) {
+			photoList[i], photoList[j] = photoList[j], photoList[i]
+		})
+	}
 	type photoItem struct {
 		URL     string `json:"url"`
 		Caption string `json:"caption"`
@@ -265,7 +285,10 @@ func (s *Server) handleScreensaverAPI(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp := map[string]any{
-		"photos": items,
+		"photos":      items,
+		"order":       order,
+		"intervalSec": intervalSec,
+		"fit":         fit,
 	}
 	if h != nil {
 		if wx := s.Weather.GetCurrent(r.Context(), h.WeatherLat, h.WeatherLon, h.TempUnit, h.WeatherCity); wx != nil {

@@ -136,14 +136,17 @@ func (s *Service) ListPhotos(ctx context.Context, householdID, albumID string) (
 	return list, rows.Err()
 }
 
-func (s *Service) ListScreensaverPhotos(ctx context.Context, householdID string) ([]Photo, error) {
+func (s *Service) ListScreensaverPhotos(ctx context.Context, householdID, order string) ([]Photo, error) {
+	orderSQL := "ORDER BY p.created_at DESC"
+	if order == "oldest" {
+		orderSQL = "ORDER BY p.created_at ASC"
+	}
 	rows, err := s.db.Query(ctx, `
 		SELECT p.id, p.household_id, p.album_id, p.filename, p.thumb_filename, p.caption, p.width, p.height, p.created_at
 		FROM photos p
 		LEFT JOIN photo_albums a ON a.id = p.album_id
 		WHERE p.household_id = $1 AND (a.id IS NULL OR a.in_screensaver = true)
-		ORDER BY p.created_at DESC
-	`, householdID)
+		`+orderSQL, householdID)
 	if err != nil {
 		return nil, err
 	}

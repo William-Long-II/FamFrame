@@ -23,6 +23,7 @@
       shortDateText: '',
       isDark: document.documentElement.classList.contains('dark'),
       screensaverOpen: false,
+      screensaverPaused: false,
       nightDimOpen: false,
       nightWakeUntil: 0,
       photos: [],
@@ -43,6 +44,7 @@
       _idleTimer: null,
       _slideTimer: null,
       _es: null,
+      _touchStartX: 0,
 
       init() {
         this.updateClock();
@@ -51,6 +53,22 @@
         this.requestWakeLock();
         this.setupIdleTracking();
         this.setupConfirmInterceptor();
+
+        window.addEventListener('keydown', (e) => {
+          if (!this.screensaverOpen) return;
+          if (e.key === 'Escape') {
+            this.closeScreensaver();
+          } else if (e.key === 'ArrowRight') {
+            e.preventDefault();
+            this.nextPhoto();
+          } else if (e.key === 'ArrowLeft') {
+            e.preventDefault();
+            this.prevPhoto();
+          } else if (e.key === ' ' || e.code === 'Space') {
+            e.preventDefault();
+            this.toggleSlideshowPause();
+          }
+        });
 
         document.addEventListener('visibilitychange', () => {
           if (document.visibilityState === 'visible') {
@@ -246,6 +264,17 @@
         }, this.screensaverMinutes * 60 * 1000);
       },
 
+      _startSlideTimer() {
+        if (this._slideTimer) {
+          clearInterval(this._slideTimer);
+          this._slideTimer = null;
+        }
+        if (this.screensaverPaused || !this.photos || this.photos.length <= 1) return;
+        this._slideTimer = setInterval(() => {
+          this.photoIdx = (this.photoIdx + 1) % this.photos.length;
+        }, this.screensaverIntervalSec * 1000);
+      },
+
       async openScreensaver() {
         try {
           const resp = await fetch('/api/screensaver');
@@ -254,22 +283,58 @@
             this.photos = data.photos || [];
             this.nextEvent = data.nextEvent || null;
             this.weather = data.weather || null;
+            if (data.intervalSec && Number(data.intervalSec) >= 5) {
+              this.screensaverIntervalSec = Number(data.intervalSec);
+            }
+            if (data.fit) {
+              this.screensaverFit = data.fit;
+            }
           }
         } catch {
           // fallback
         }
         this.photoIdx = 0;
+        this.screensaverPaused = false;
         this.screensaverOpen = true;
-        if (this._slideTimer) clearInterval(this._slideTimer);
-        if (this.photos.length > 1) {
-          this._slideTimer = setInterval(() => {
-            this.photoIdx = (this.photoIdx + 1) % this.photos.length;
-          }, this.screensaverIntervalSec * 1000);
+        this._startSlideTimer();
+      },
+
+      nextPhoto() {
+        if (!this.photos || this.photos.length <= 1) return;
+        this.photoIdx = (this.photoIdx + 1) % this.photos.length;
+        this._startSlideTimer();
+      },
+
+      prevPhoto() {
+        if (!this.photos || this.photos.length <= 1) return;
+        this.photoIdx = (this.photoIdx - 1 + this.photos.length) % this.photos.length;
+        this._startSlideTimer();
+      },
+
+      toggleSlideshowPause() {
+        this.screensaverPaused = !this.screensaverPaused;
+        this._startSlideTimer();
+      },
+
+      onScreensaverTouchStart(e) {
+        if (e.touches && e.touches.length === 1) {
+          this._touchStartX = e.touches[0].clientX;
+        }
+      },
+
+      onScreensaverTouchEnd(e) {
+        if (!this._touchStartX || !e.changedTouches || e.changedTouches.length !== 1) return;
+        const dx = e.changedTouches[0].clientX - this._touchStartX;
+        this._touchStartX = 0;
+        if (Math.abs(dx) > 50) {
+          if (dx < 0) this.nextPhoto();
+          else this.prevPhoto();
         }
       },
 
       closeScreensaver() {
         this.screensaverOpen = false;
+        this.screensaverPaused = false;
         if (this._slideTimer) {
           clearInterval(this._slideTimer);
           this._slideTimer = null;

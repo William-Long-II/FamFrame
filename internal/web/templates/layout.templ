@@ -151,9 +151,14 @@ templ AppShell(props ShellProps) {
 							class="w-full flex items-center justify-center xl:justify-start gap-3 px-3 py-3 rounded-2xl text-sm font-semibold text-ink-muted hover:bg-cream hover:text-ink transition cursor-pointer"
 							title="Toggle Light / Dark Mode"
 						>
-							<span x-show="!isDark">@NavIcon("moon", "w-5 h-5 shrink-0")</span>
-							<span x-show="isDark" x-cloak>@NavIcon("sun", "w-5 h-5 shrink-0")</span>
-							<span class="hidden xl:inline" x-text="isDark ? 'Light Mode' : 'Dark Mode'">Dark Mode</span>
+							<span class="inline-flex items-center gap-3 dark:hidden">
+								@NavIcon("moon", "w-5 h-5 shrink-0")
+								<span class="hidden xl:inline">Dark Mode</span>
+							</span>
+							<span class="hidden dark:inline-flex items-center gap-3">
+								@NavIcon("sun", "w-5 h-5 shrink-0")
+								<span class="hidden xl:inline">Light Mode</span>
+							</span>
 						</button>
 						<button
 							type="button"
@@ -210,11 +215,11 @@ templ AppShell(props ShellProps) {
 								type="button"
 								@click="toggleTheme()"
 								class="inline-flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-surface border border-stone-200/75 text-ink-muted hover:text-brand card-soft transition cursor-pointer"
-								:title="isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'"
+								title="Toggle Light / Dark Mode"
 								aria-label="Toggle Light or Dark Mode"
 							>
-								<span x-show="!isDark">@NavIcon("moon", "w-4 h-4 sm:w-5 sm:h-5")</span>
-								<span x-show="isDark" x-cloak>@NavIcon("sun", "w-4 h-4 sm:w-5 sm:h-5")</span>
+								<span class="inline-flex dark:hidden">@NavIcon("moon", "w-4 h-4 sm:w-5 sm:h-5")</span>
+								<span class="hidden dark:inline-flex">@NavIcon("sun", "w-4 h-4 sm:w-5 sm:h-5")</span>
 							</button>
 							<a
 								href="/photos"
@@ -354,8 +359,58 @@ templ AppShell(props ShellProps) {
 				x-cloak
 				x-transition.opacity.duration.500ms
 				@click="closeScreensaver()"
+				@touchstart.passive="onScreensaverTouchStart($event)"
+				@touchend.passive="onScreensaverTouchEnd($event)"
 				class="fixed inset-0 z-50 bg-black flex items-center justify-center overflow-hidden cursor-pointer"
 			>
+				<!-- Top-Right Slideshow Controls (Prev / Pause-Play / Next / Close) -->
+				<div
+					@click.stop
+					class="absolute top-5 right-5 z-30 flex items-center gap-1.5 bg-black/50 backdrop-blur-md border border-white/15 rounded-2xl p-1.5 text-white shadow-xl"
+				>
+					<template x-if="photos.length > 1">
+						<div class="flex items-center gap-1">
+							<button
+								type="button"
+								@click="prevPhoto()"
+								class="w-9 h-9 rounded-xl hover:bg-white/20 flex items-center justify-center cursor-pointer transition"
+								title="Previous photo (Left Arrow)"
+								aria-label="Previous photo"
+							>
+								@NavIcon("chevron-left", "w-4 h-4")
+							</button>
+							<button
+								type="button"
+								@click="toggleSlideshowPause()"
+								class="px-3 h-9 rounded-xl hover:bg-white/20 flex items-center gap-1.5 text-xs font-bold cursor-pointer transition"
+								:title="screensaverPaused ? 'Resume slideshow (Space)' : 'Pause slideshow (Space)'"
+							>
+								<span x-show="!screensaverPaused">⏸</span>
+								<span x-show="screensaverPaused" x-cloak>▶</span>
+								<span x-text="screensaverPaused ? 'Paused' : ((photoIdx + 1) + ' / ' + photos.length)" class="tabular-nums"></span>
+							</button>
+							<button
+								type="button"
+								@click="nextPhoto()"
+								class="w-9 h-9 rounded-xl hover:bg-white/20 flex items-center justify-center cursor-pointer transition"
+								title="Next photo (Right Arrow)"
+								aria-label="Next photo"
+							>
+								@NavIcon("chevron-right", "w-4 h-4")
+							</button>
+							<span class="w-px h-5 bg-white/20 mx-0.5"></span>
+						</div>
+					</template>
+					<button
+						type="button"
+						@click="closeScreensaver()"
+						class="w-9 h-9 rounded-xl hover:bg-white/20 flex items-center justify-center font-bold text-sm cursor-pointer transition"
+						title="Exit Photo Frame (Esc)"
+						aria-label="Exit Photo Frame"
+					>
+						✕
+					</button>
+				</div>
 				<template x-if="currentPhoto()">
 					<div class="relative w-full h-full flex items-center justify-center overflow-hidden">
 						<img

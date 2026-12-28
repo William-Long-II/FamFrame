@@ -30,20 +30,37 @@ templ PhotosBoard(data PhotosData) {
 		hx-trigger="ff:photos from:body"
 		hx-swap="outerHTML"
 		class="space-y-4"
-		x-data="{ showAlbumForm: false, fileCount: 0, lightbox: { open: false, url: '', caption: '' } }"
-		@keydown.escape.window="showAlbumForm = false; lightbox.open = false"
+		x-data="{ showAlbumForm: false, showSlideSettings: false, fileCount: 0, lightbox: { open: false, url: '', caption: '' } }"
+		@keydown.escape.window="showAlbumForm = false; showSlideSettings = false; lightbox.open = false"
 	>
 		<!-- Toolbar -->
 		<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-surface p-4 rounded-3xl border border-stone-200/75 card-soft">
 			<div>
 				<h1 class="text-xl font-bold tracking-tight text-ink">Family Photo Frame</h1>
-				<p class="text-xs text-ink-muted mt-0.5">Photos in screensaver-enabled albums automatically play when the wall frame is idle.</p>
+				<p class="text-xs text-ink-muted mt-0.5">
+					if data.Shell.Household != nil {
+						<span>{ formatInt(data.Shell.Household.ScreensaverIntervalSec) }s per photo · { photoOrderLabel(data.Shell.Household.ScreensaverOrder) } · { photoFitLabel(data.Shell.Household.ScreensaverFit) }</span>
+					} else {
+						<span>Photos in screensaver-enabled albums play automatically when the wall frame is idle.</span>
+					}
+				</p>
 			</div>
-			<div class="flex items-center gap-2">
+			<div class="flex items-center gap-2 flex-wrap">
+				if data.CanAdmin {
+					<button
+						type="button"
+						@click="showSlideSettings = !showSlideSettings; if (showSlideSettings) showAlbumForm = false"
+						:class="showSlideSettings ? 'bg-brand text-white' : 'bg-cream hover:bg-cream-dark text-ink'"
+						class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl font-semibold text-sm cursor-pointer whitespace-nowrap transition"
+					>
+						@NavIcon("settings", "w-4 h-4")
+						<span>Slideshow Settings</span>
+					</button>
+				}
 				<button
 					type="button"
-					@click="showAlbumForm = !showAlbumForm"
-					class="inline-flex items-center gap-1.5 px-4 py-2 rounded-2xl bg-cream hover:bg-cream-dark text-ink font-semibold text-sm cursor-pointer whitespace-nowrap"
+					@click="showAlbumForm = !showAlbumForm; if (showAlbumForm) showSlideSettings = false"
+					class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl bg-cream hover:bg-cream-dark text-ink font-semibold text-sm cursor-pointer whitespace-nowrap"
 				>
 					@NavIcon("plus", "w-4 h-4")
 					<span>New Album</span>
@@ -58,6 +75,48 @@ templ PhotosBoard(data PhotosData) {
 				</button>
 			</div>
 		</div>
+
+		if data.CanAdmin && data.Shell.Household != nil {
+			<!-- Inline Slideshow Settings Drawer -->
+			<div x-show="showSlideSettings" x-cloak class="bg-surface rounded-3xl border border-stone-200/75 p-5 card-soft space-y-3">
+				<div class="flex items-center justify-between gap-2">
+					<div>
+						<h3 class="font-bold text-ink text-base">Slideshow Timing, Order &amp; Framing</h3>
+						<p class="text-xs text-ink-muted">Applies to the full-screen Photo Frame on all wall displays (use ‹ / ⏸ / › or swipe to control live).</p>
+					</div>
+					<button type="button" @click="showSlideSettings = false" class="text-xs font-semibold text-ink-muted hover:text-ink cursor-pointer">✕ Close</button>
+				</div>
+				<form method="POST" action="/photos/settings" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+					<div class="lg:col-span-2">
+						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Seconds Per Photo</label>
+						<input name="screensaver_interval_sec" type="number" min="5" max="300" value={ formatInt(data.Shell.Household.ScreensaverIntervalSec) } class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm font-bold"/>
+					</div>
+					<div class="lg:col-span-3">
+						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Playback Order</label>
+						<select name="screensaver_order" class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm">
+							<option value="random" selected?={ data.Shell.Household.ScreensaverOrder != "newest" && data.Shell.Household.ScreensaverOrder != "oldest" }>Shuffle (Random)</option>
+							<option value="newest" selected?={ data.Shell.Household.ScreensaverOrder == "newest" }>Newest First (In Order)</option>
+							<option value="oldest" selected?={ data.Shell.Household.ScreensaverOrder == "oldest" }>Oldest First (Chronological)</option>
+						</select>
+					</div>
+					<div class="lg:col-span-3">
+						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Photo Scaling</label>
+						<select name="screensaver_fit" class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm">
+							<option value="blur_fit" selected?={ data.Shell.Household.ScreensaverFit != "cover" && data.Shell.Household.ScreensaverFit != "contain" }>Fit Full Photo + Ambient Blur</option>
+							<option value="contain" selected?={ data.Shell.Household.ScreensaverFit == "contain" }>Fit Full Photo (Black Bars)</option>
+							<option value="cover" selected?={ data.Shell.Household.ScreensaverFit == "cover" }>Fill Screen (Zoom &amp; Crop)</option>
+						</select>
+					</div>
+					<div class="lg:col-span-2">
+						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Auto-Start Idle (min)</label>
+						<input name="screensaver_minutes" type="number" min="0" max="120" value={ formatInt(data.Shell.Household.ScreensaverMinutes) } class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm font-bold"/>
+					</div>
+					<div class="sm:col-span-2 lg:col-span-2">
+						<button type="submit" class="w-full h-11 px-4 rounded-2xl bg-sage hover:opacity-90 text-white font-semibold text-sm cursor-pointer whitespace-nowrap transition">Save</button>
+					</div>
+				</form>
+			</div>
+		}
 
 		<!-- New Album Form -->
 		<div x-show="showAlbumForm" x-cloak class="bg-surface rounded-3xl border border-stone-200/75 p-5 card-soft">
@@ -223,4 +282,26 @@ func photosPartialURL(albumID string) string {
 		return "/photos?partial=1"
 	}
 	return "/photos?album=" + albumID + "&partial=1"
+}
+
+func photoOrderLabel(order string) string {
+	switch order {
+	case "newest":
+		return "Newest First"
+	case "oldest":
+		return "Oldest First"
+	default:
+		return "Shuffle"
+	}
+}
+
+func photoFitLabel(fit string) string {
+	switch fit {
+	case "cover":
+		return "Fill & Crop"
+	case "contain":
+		return "Fit (Black)"
+	default:
+		return "Ambient Blur Fit"
+	}
 }
