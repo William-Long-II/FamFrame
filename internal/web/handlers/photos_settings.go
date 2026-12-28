@@ -11,6 +11,7 @@ import (
 	"famframe/internal/auth"
 	"famframe/internal/calendar"
 	"famframe/internal/crypto"
+	"famframe/internal/version"
 	"famframe/internal/web/templates"
 
 	qrcode "github.com/skip2/go-qrcode"
@@ -128,12 +129,20 @@ func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, pairing 
 		pairingURL = s.Cfg.BaseURL + "/pair?code=" + url.QueryEscape(pairing.Code)
 	}
 
+	var upd version.UpdateInfo
+	if s.Updates != nil {
+		upd = s.Updates.Get(r.Context(), false)
+	} else {
+		upd = version.UpdateInfo{Current: version.Version, ReleaseURL: version.RepoURL + "/releases"}
+	}
+
 	s.render(w, r, templates.SettingsPage(templates.SettingsData{
 		Shell:             shell,
 		Members:           mems,
 		Connections:       conns,
 		KioskDevices:      kiosks,
 		Users:             users,
+		UpdateInfo:        upd,
 		NewPairingCode:    pairing,
 		PairingURL:        pairingURL,
 		GoogleConfigured:  s.Cfg.GoogleOAuthConfigured(),
@@ -307,6 +316,23 @@ func (s *Server) handleUserDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	redirectWithFlash(w, r, "/settings", "Login account removed.", "")
+}
+
+func (s *Server) handleCheckUpdates(w http.ResponseWriter, r *http.Request) {
+	if s.Updates == nil {
+		http.Redirect(w, r, "/settings", http.StatusSeeOther)
+		return
+	}
+	info := s.Updates.Get(r.Context(), true)
+	if info.UpdateAvailable {
+		redirectWithFlash(w, r, "/settings", "New version available: "+info.Latest+"!", "")
+		return
+	}
+	if info.Latest != "" {
+		redirectWithFlash(w, r, "/settings", "You are on the latest release ("+info.Current+").", "")
+		return
+	}
+	redirectWithFlash(w, r, "/settings", "Checked for updates (current: "+info.Current+").", "")
 }
 
 // --- Calendar Sync Handlers ---

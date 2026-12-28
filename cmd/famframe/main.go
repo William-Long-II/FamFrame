@@ -23,6 +23,7 @@ import (
 	"famframe/internal/members"
 	"famframe/internal/photos"
 	"famframe/internal/sse"
+	"famframe/internal/version"
 	"famframe/internal/weather"
 	"famframe/internal/web/handlers"
 )
@@ -67,6 +68,7 @@ func main() {
 		Location: location.NewService(pool, broker),
 		Photos:   photos.NewService(pool, cfg.PhotosDir, broker),
 		Weather:  weather.NewClient(),
+		Updates:  version.NewChecker(),
 		Broker:   broker,
 	}
 
@@ -77,7 +79,7 @@ func main() {
 	}
 
 	go func() {
-		slog.Info("FamFrame listening", "addr", "http://localhost:"+cfg.Port, "base_url", cfg.BaseURL)
+		slog.Info("FamFrame listening", "version", version.Version, "addr", "http://localhost:"+cfg.Port, "base_url", cfg.BaseURL)
 		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			slog.Error("http server error", "err", err)
 			os.Exit(1)

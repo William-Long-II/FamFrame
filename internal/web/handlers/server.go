@@ -17,6 +17,7 @@ import (
 	"famframe/internal/members"
 	"famframe/internal/photos"
 	"famframe/internal/sse"
+	"famframe/internal/version"
 	"famframe/internal/weather"
 	"famframe/internal/web/static"
 	"famframe/internal/web/templates"
@@ -35,6 +36,7 @@ type Server struct {
 	Location *location.Service
 	Photos   *photos.Service
 	Weather  *weather.Client
+	Updates  *version.Checker
 	Broker   *sse.Broker
 }
 
@@ -159,6 +161,7 @@ func (s *Server) Routes() http.Handler {
 	authed.HandleFunc("POST /settings/kiosk/{id}/revoke", s.requireAdmin(s.handleRevokeKiosk))
 	authed.HandleFunc("POST /settings/users", s.requireAdmin(s.handleUserCreate))
 	authed.HandleFunc("POST /settings/users/{id}/delete", s.requireAdmin(s.handleUserDelete))
+	authed.HandleFunc("POST /settings/check-updates", s.requireAdmin(s.handleCheckUpdates))
 
 	// Calendar Sync Connections
 	authed.HandleFunc("POST /settings/calendars/ics", s.requireAdmin(s.handleAddICS))

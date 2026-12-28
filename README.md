@@ -1,8 +1,23 @@
 # FamFrame
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-2F7D62.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/William-Long-II/FamFrame?color=D45F43)](https://github.com/William-Long-II/FamFrame/releases)
+[![Docker GHCR](https://img.shields.io/badge/Docker-GHCR%20amd64%20%7C%20arm64-2563EB.svg)](https://github.com/William-Long-II/FamFrame/pkgs/container/famframe)
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support-FFDD00?logo=buy-me-a-coffee&logoColor=000)](https://buymeacoffee.com/darkomenzz)
+
 A self-hosted, subscription-free **Digital Family Wall Planner & Ambient Photo Frame** built in **Go + `templ` + HTMX + Alpine.js + Tailwind CSS + PostgreSQL**.
 
-Designed to run on a single Docker host and work seamlessly on wall-mounted touchscreens (old tablets, Fire tablets, Raspberry Pi touch displays, spare monitors) as well as phones and laptops across Android, Windows, ChromeOS, and Apple iOS/iPadOS via Progressive Web App (PWA) install.
+Designed to run on a single Docker host (including Raspberry Pi `arm64` and standard `amd64` servers) and work seamlessly on wall-mounted touchscreens (old tablets, Fire tablets, Raspberry Pi touch displays, spare monitors) as well as phones and laptops across Android, Windows, ChromeOS, and Apple iOS/iPadOS via Progressive Web App (PWA) install.
+
+---
+
+## Screenshots
+
+| Unified Family Calendar (Light Mode) | Chores & Rewards (Dark Mode) |
+| :---: | :---: |
+| ![FamFrame Calendar](docs/screenshots/calendar-light.png) | ![FamFrame Chores Dark Mode](docs/screenshots/chores-dark.png) |
+| **Multi-Store Lists & Quantities** | **Open Family Map & School Bus Alerts (Dark Mode)** |
+| ![FamFrame Lists](docs/screenshots/lists-light.png) | ![FamFrame Map & Bus Dark Mode](docs/screenshots/map-dark.png) |
 
 ---
 
@@ -37,14 +52,19 @@ Designed to run on a single Docker host and work seamlessly on wall-mounted touc
 - A Linux VPS, Raspberry Pi, NAS, or PC with **Docker** and **Docker Compose** installed.
 - *(Recommended for mobile access & OAuth sync)* A domain or subdomain (e.g., `famframe.yourdomain.com`) pointed at your server with HTTPS via **Caddy**, **Nginx**, or **Traefik**.
 
-### 1. Clone the Repository
+### 1. Quick Start with Pre-Built Docker Image (Recommended)
+
+No Go or Node toolchain required — multi-architecture images (`linux/amd64` and `linux/arm64`) are published automatically to GitHub Container Registry:
 
 ```bash
-git clone https://github.com/William-Long-II/FamFrame.git
-cd FamFrame
+mkdir -p /opt/famframe && cd /opt/famframe
+curl -fsSLO https://raw.githubusercontent.com/William-Long-II/FamFrame/main/docker-compose.prod.yml
+mv docker-compose.prod.yml docker-compose.yml
+curl -fsSLO https://raw.githubusercontent.com/William-Long-II/FamFrame/main/.env.example
+cp .env.example .env
 ```
 
-*(For a production Linux server, `/opt/famframe` is a clean location.)*
+*(Prefer building from source? Clone the repo instead: `git clone https://github.com/William-Long-II/FamFrame.git && cd FamFrame && cp .env.example .env`)*
 
 ### 2. Configure `.env`
 
@@ -83,11 +103,16 @@ MICROSOFT_CLIENT_SECRET=
 MICROSOFT_TENANT_ID=common
 ```
 
-### 3. Build and Start the Stack
+### 3. Start the Stack
+
+Using the pre-built GHCR image:
 
 ```bash
-docker compose up -d --build
+docker compose pull
+docker compose up -d
 ```
+
+*(Or if building from a cloned repo: `docker compose up -d --build`)*
 
 FamFrame will wait for PostgreSQL to become healthy, automatically apply all SQL migrations on startup, and listen on `127.0.0.1:8805` (configurable via `HOST_PORT`).
 
@@ -104,7 +129,12 @@ Add a block to `/etc/caddy/Caddyfile`:
 
 ```caddyfile
 famframe.yourdomain.com {
-    reverse_proxy 127.0.0.1:8805
+    request_body {
+        max_size 64MB
+    }
+    reverse_proxy 127.0.0.1:8805 {
+        flush_interval -1
+    }
 }
 ```
 
@@ -172,12 +202,20 @@ No OAuth keys required—just paste any public or shared `https://` or `webcal:/
 
 ## Updating & Backups
 
-### Updating to the Latest Version
+FamFrame includes a built-in **Version & Update Checker** under **Settings → About FamFrame & Updates** that lets parents know whenever a new GitHub Release is published.
+
+### Updating (Pre-Built Docker Image)
+```bash
+docker compose pull
+docker compose up -d
+```
+PostgreSQL schema migrations run automatically on startup. You can pin a specific release in `.env` with `FAMFRAME_VERSION=v1.0.0` (defaults to `latest`), or pair with [Watchtower](https://containrrr.dev/watchtower/) / [Diun](https://crazymax.dev/diun/) if you prefer automated container update alerts.
+
+### Updating (Built From Source)
 ```bash
 git pull
 docker compose up -d --build
 ```
-Database migrations run automatically on startup.
 
 ### Backing Up Data
 FamFrame stores all state in two Docker volumes: `famframe_pgdata` (PostgreSQL) and `famframe_photos` (uploaded family photos).
@@ -212,3 +250,11 @@ go run ./cmd/famframe
 ```
 
 On Windows PowerShell, you can also use `./dev.ps1` (or `./dev.ps1 -BuildOnly`).
+
+---
+
+## Support & License
+
+FamFrame is free and open-source under the [MIT License](LICENSE). If FamFrame replaces a paid wall calendar subscription in your home and you'd like to support ongoing development:
+
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-buymeacoffee.com%2Fdarkomenzz-FFDD00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=000)](https://buymeacoffee.com/darkomenzz)

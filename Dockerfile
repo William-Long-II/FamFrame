@@ -18,14 +18,19 @@ RUN npm run css:build
 
 # Stage 3: Compile single static Go binary
 FROM golang:1.26-alpine AS go-builder
+ARG APP_VERSION=dev
 WORKDIR /app
 RUN apk add --no-cache ca-certificates tzdata
 COPY --from=templ-builder /app ./
 COPY --from=css-builder /app/internal/web/static/css/app.css ./internal/web/static/css/app.css
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /famframe ./cmd/famframe
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w -X famframe/internal/version.Version=${APP_VERSION}" -o /famframe ./cmd/famframe
 
 # Stage 4: Minimal production runtime
 FROM alpine:3.21
+LABEL org.opencontainers.image.title="FamFrame" \
+      org.opencontainers.image.description="Self-hosted Digital Family Wall Planner & Ambient Photo Frame" \
+      org.opencontainers.image.source="https://github.com/William-Long-II/FamFrame" \
+      org.opencontainers.image.licenses="MIT"
 WORKDIR /app
 RUN apk add --no-cache ca-certificates tzdata && \
     adduser -D -u 10001 famframe && \

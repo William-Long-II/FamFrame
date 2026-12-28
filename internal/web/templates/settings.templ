@@ -4,6 +4,7 @@ import (
 	"famframe/internal/auth"
 	"famframe/internal/calendar"
 	"famframe/internal/members"
+	"famframe/internal/version"
 )
 
 type SettingsData struct {
@@ -12,6 +13,7 @@ type SettingsData struct {
 	Connections       []calendar.Connection
 	KioskDevices      []auth.KioskDevice
 	Users             []auth.UserAccount
+	UpdateInfo        version.UpdateInfo
 	NewPairingCode    *auth.PairingCode
 	PairingURL        string
 	GoogleConfigured  bool
@@ -497,6 +499,54 @@ templ SettingsPage(data SettingsData) {
 						<button type="submit" class="w-full h-11 px-4 rounded-2xl bg-sage hover:opacity-90 text-white font-semibold text-sm cursor-pointer whitespace-nowrap transition">Add Login</button>
 					</div>
 				</form>
+			</section>
+
+			<!-- 6. Version & Updates -->
+			<section class="bg-surface rounded-3xl border border-stone-200/75 p-5 sm:p-6 card-soft space-y-4">
+				<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+					<div>
+						<div class="flex items-center gap-2.5 flex-wrap">
+							<h2 class="text-lg font-bold text-ink">About FamFrame &amp; Updates</h2>
+							<span class="px-2.5 py-0.5 rounded-full bg-cream border border-stone-200/80 text-xs font-bold text-ink">{ data.UpdateInfo.Current }</span>
+							if data.UpdateInfo.UpdateAvailable {
+								<span class="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold">Update available: { data.UpdateInfo.Latest }</span>
+							} else if data.UpdateInfo.Latest != "" {
+								<span class="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-xs font-semibold">Up to date</span>
+							}
+						</div>
+						<p class="text-xs text-ink-muted mt-1">Open-source (MIT) self-hosted digital family wall planner &amp; ambient photo frame.</p>
+					</div>
+					<div class="flex items-center gap-2 flex-wrap shrink-0">
+						<form method="POST" action="/settings/check-updates">
+							<button type="submit" class="px-3.5 py-2 rounded-xl bg-cream hover:bg-cream-dark text-xs font-semibold text-ink cursor-pointer transition">Check for Updates</button>
+						</form>
+						<a href={ templ.SafeURL(version.RepoURL) } target="_blank" rel="noopener" class="px-3.5 py-2 rounded-xl bg-cream hover:bg-cream-dark text-xs font-semibold text-ink transition">GitHub ↗</a>
+						<a href={ templ.SafeURL(version.SupportURL) } target="_blank" rel="noopener" class="px-3.5 py-2 rounded-xl bg-amber-100 hover:bg-amber-200/80 text-amber-900 text-xs font-bold transition">☕ Buy Me a Coffee</a>
+					</div>
+				</div>
+				if data.UpdateInfo.UpdateAvailable {
+					<div
+						x-data="{ copiedCmd: false }"
+						class="p-4 rounded-2xl bg-emerald-50 border border-emerald-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+					>
+						<div class="space-y-1">
+							<div class="font-bold text-emerald-900">FamFrame { data.UpdateInfo.Latest } is available!</div>
+							<div class="text-emerald-800">
+								Run <code class="px-1.5 py-0.5 rounded bg-surface border border-emerald-200/80 font-mono text-ink">docker compose pull &amp;&amp; docker compose up -d</code> on your server to upgrade (migrations run automatically).
+							</div>
+						</div>
+						<div class="flex items-center gap-2 shrink-0">
+							<button
+								type="button"
+								@click="navigator.clipboard?.writeText('docker compose pull && docker compose up -d'); copiedCmd = true; setTimeout(() => copiedCmd = false, 2200)"
+								class="px-3 py-1.5 rounded-xl bg-sage text-white font-semibold cursor-pointer hover:opacity-90"
+							>
+								<span x-text="copiedCmd ? 'Copied ✓' : 'Copy Command'">Copy Command</span>
+							</button>
+							<a href={ templ.SafeURL(data.UpdateInfo.ReleaseURL) } target="_blank" rel="noopener" class="px-3 py-1.5 rounded-xl bg-surface border border-emerald-200/80 text-emerald-900 font-semibold">Release Notes ↗</a>
+						</div>
+					</div>
+				}
 			</section>
 
 			<!-- Edit Family Member Modal -->
