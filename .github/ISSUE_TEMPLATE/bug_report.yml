@@ -1,0 +1,76 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in FamFrame
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve FamFrame! Please share the details below so we can reproduce and fix the issue quickly.
+
+  - type: input
+    id: version
+    attributes:
+      label: FamFrame Version
+      description: Found in Settings → Security & System → About FamFrame (or your Docker image tag).
+      placeholder: "e.g., v1.2.4 or ghcr.io/william-long-ii/famframe:latest"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: Deployment Method
+      options:
+        - Docker Compose (GHCR image)
+        - Docker Compose (built from source)
+        - Native Go binary
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: device
+    attributes:
+      label: Device / Browser
+      description: Which device, screen size, and browser did this occur on?
+      placeholder: "e.g., iPad Wall Kiosk (Safari), Android Phone (Chrome), Desktop (Firefox)"
+    validations:
+      required: false
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear and concise description of the bug.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: How can we reproduce this behavior?
+      placeholder: |
+        1. Go to '...'
+        2. Click on '...'
+        3. See error
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+      description: What did you expect to happen instead?
+    validations:
+      required: false
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Logs or Screenshots
+      description: Paste any server logs (`docker compose logs app --tail=50`) or drag-and-drop screenshots here. Make sure to redact secrets or personal tokens!
+      render: shell
+    validations:
+      required: false

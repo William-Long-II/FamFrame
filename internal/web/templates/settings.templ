@@ -59,11 +59,11 @@ templ SettingsPage(data SettingsData) {
 				}
 			</div>
 
-			<!-- 5-Tab Settings Navigation Bar -->
+			<!-- 5-Tab Settings Navigation Bar (Balanced 3+2 grid on mobile, single row on desktop — zero hidden horizontal scroll) -->
 			<nav
 				role="tablist"
 				aria-label="Settings sections"
-				class="bg-surface rounded-2xl border border-stone-200/75 p-1.5 card-soft flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+				class="bg-surface rounded-2xl border border-stone-200/75 p-1.5 card-soft grid grid-cols-6 lg:flex lg:items-center gap-1.5"
 			>
 				<button
 					type="button"
@@ -71,13 +71,13 @@ templ SettingsPage(data SettingsData) {
 					:aria-selected="tab === 'family'"
 					@click="setTab('family')"
 					:class="tab === 'family' ? 'bg-brand text-white shadow-xs' : 'text-ink-muted hover:text-ink hover:bg-cream'"
-					class="flex-1 min-w-fit flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer transition"
+					class="col-span-2 lg:flex-1 min-w-0 flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer transition"
 				>
 					@NavIcon("users", "w-4 h-4 shrink-0")
-					<span>Family &amp; Accounts</span>
+					<span>Family<span class="hidden sm:inline">{ " & Accounts" }</span></span>
 					<span
 						:class="tab === 'family' ? 'bg-white/20 text-white' : 'bg-cream text-ink-muted'"
-						class="px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums"
+						class="px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums shrink-0"
 					>
 						{ formatInt(len(data.Members)) }
 					</span>
@@ -89,14 +89,14 @@ templ SettingsPage(data SettingsData) {
 					:aria-selected="tab === 'calendars'"
 					@click="setTab('calendars')"
 					:class="tab === 'calendars' ? 'bg-brand text-white shadow-xs' : 'text-ink-muted hover:text-ink hover:bg-cream'"
-					class="flex-1 min-w-fit flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer transition"
+					class="col-span-2 lg:flex-1 min-w-0 flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer transition"
 				>
 					@NavIcon("calendar", "w-4 h-4 shrink-0")
 					<span>Calendars</span>
 					if len(data.Connections) > 0 {
 						<span
 							:class="tab === 'calendars' ? 'bg-white/20 text-white' : 'bg-cream text-ink-muted'"
-							class="px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums"
+							class="px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums shrink-0"
 						>
 							{ formatInt(len(data.Connections)) }
 						</span>
@@ -109,10 +109,10 @@ templ SettingsPage(data SettingsData) {
 					:aria-selected="tab === 'display'"
 					@click="setTab('display')"
 					:class="tab === 'display' ? 'bg-brand text-white shadow-xs' : 'text-ink-muted hover:text-ink hover:bg-cream'"
-					class="flex-1 min-w-fit flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer transition"
+					class="col-span-2 lg:flex-1 min-w-0 flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer transition"
 				>
 					@NavIcon("frame", "w-4 h-4 shrink-0")
-					<span>Display &amp; Frame</span>
+					<span>Display<span class="hidden sm:inline">{ " & Frame" }</span></span>
 				</button>
 
 				<button
@@ -121,14 +121,14 @@ templ SettingsPage(data SettingsData) {
 					:aria-selected="tab === 'kiosk'"
 					@click="setTab('kiosk')"
 					:class="tab === 'kiosk' ? 'bg-brand text-white shadow-xs' : 'text-ink-muted hover:text-ink hover:bg-cream'"
-					class="flex-1 min-w-fit flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer transition"
+					class="col-span-3 lg:flex-1 min-w-0 flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer transition"
 				>
 					@NavIcon("monitor", "w-4 h-4 shrink-0")
 					<span>Wall Kiosks</span>
 					if len(data.KioskDevices) > 0 {
 						<span
 							:class="tab === 'kiosk' ? 'bg-white/20 text-white' : 'bg-cream text-ink-muted'"
-							class="px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums"
+							class="px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums shrink-0"
 						>
 							{ formatInt(len(data.KioskDevices)) }
 						</span>
@@ -141,7 +141,7 @@ templ SettingsPage(data SettingsData) {
 					:aria-selected="tab === 'security'"
 					@click="setTab('security')"
 					:class="tab === 'security' ? 'bg-brand text-white shadow-xs' : 'text-ink-muted hover:text-ink hover:bg-cream'"
-					class="flex-1 min-w-fit flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer transition"
+					class="col-span-3 lg:flex-1 min-w-0 flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer transition"
 				>
 					@NavIcon("shield", "w-4 h-4 shrink-0")
 					<span>Security &amp; System</span>

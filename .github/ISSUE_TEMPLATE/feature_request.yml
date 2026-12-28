@@ -1,0 +1,41 @@
+name: Feature Request
+description: Suggest a new feature or UX improvement for FamFrame
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have an idea that would make FamFrame even better for your household? Tell us about it!
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Household Use Case / Problem
+      description: What real-life family workflow or pain point does this solve?
+      placeholder: "e.g., On school mornings we want to..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed Solution
+      description: Describe how you'd like this to work in FamFrame (wall display, mobile, settings, etc.).
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Are there any workarounds or other apps that handle this well?
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: Contribution Interest
+      options:
+        - label: I would be interested in helping submit a Pull Request for this feature
