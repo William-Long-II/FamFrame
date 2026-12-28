@@ -71,6 +71,16 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /pair", s.handlePairForm)
 	mux.HandleFunc("POST /pair", s.handlePairSubmit)
 
+	// Public SSO (Google, Microsoft, Generic OIDC) & WebAuthn Passkey Sign-In
+	mux.HandleFunc("GET /auth/google/start", s.handleGoogleLoginStart)
+	mux.HandleFunc("GET /auth/google/callback", s.handleGoogleLoginCallback)
+	mux.HandleFunc("GET /auth/microsoft/start", s.handleMicrosoftLoginStart)
+	mux.HandleFunc("GET /auth/microsoft/callback", s.handleMicrosoftLoginCallback)
+	mux.HandleFunc("GET /auth/oidc/start", s.handleOIDCLoginStart)
+	mux.HandleFunc("GET /auth/oidc/callback", s.handleOIDCLoginCallback)
+	mux.HandleFunc("POST /auth/passkey/login/begin", s.handlePasskeyLoginBegin)
+	mux.HandleFunc("POST /auth/passkey/login/finish", s.handlePasskeyLoginFinish)
+
 	// Token-authenticated public ingest webhooks (OwnTracks, Generic Location, Android Bus Alerts)
 	mux.HandleFunc("POST /api/location/owntracks/{token}", s.handleOwnTracksWebhook)
 	mux.HandleFunc("POST /api/location/report/{token}", s.handleGenericLocationWebhook)
@@ -84,6 +94,10 @@ func (s *Server) Routes() http.Handler {
 	authed.HandleFunc("POST /notes/{id}/delete", s.handleNoteDelete)
 	authed.HandleFunc("GET /pin", s.handlePinForm)
 	authed.HandleFunc("POST /pin", s.handlePinSubmit)
+	authed.HandleFunc("GET /account", s.handleAccount)
+	authed.HandleFunc("POST /auth/passkey/register/begin", s.handlePasskeyRegisterBegin)
+	authed.HandleFunc("POST /auth/passkey/register/finish", s.handlePasskeyRegisterFinish)
+	authed.HandleFunc("POST /auth/passkey/{id}/delete", s.handlePasskeyDelete)
 	authed.HandleFunc("GET /events", s.handleSSE)
 	authed.HandleFunc("GET /api/screensaver", s.handleScreensaverAPI)
 	authed.HandleFunc("GET /bus/banner", s.handleBusBannerPartial)
@@ -167,6 +181,7 @@ func (s *Server) Routes() http.Handler {
 	authed.HandleFunc("POST /settings/users/{id}/reset-password", s.requireAdmin(s.handleUserResetPassword))
 	authed.HandleFunc("POST /settings/users/{id}/delete", s.requireAdmin(s.handleUserDelete))
 	authed.HandleFunc("POST /settings/oauth", s.requireAdmin(s.handleSaveOAuthCredentials))
+	authed.HandleFunc("POST /settings/oidc", s.requireAdmin(s.handleSaveOIDCConfig))
 	authed.HandleFunc("GET /settings/export", s.requireAdmin(s.handleExportBackup))
 	authed.HandleFunc("POST /settings/check-updates", s.requireAdmin(s.handleCheckUpdates))
 

@@ -147,6 +147,7 @@ func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, pairing 
 	}
 
 	oauthStatus := s.Calendar.OAuthStatus(r.Context(), p.HouseholdID)
+	oidcStatus := s.Auth.GetOIDCStatus(r.Context(), p.HouseholdID)
 
 	s.render(w, r, templates.SettingsPage(templates.SettingsData{
 		Shell:             shell,
@@ -156,6 +157,7 @@ func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, pairing 
 		Users:             users,
 		UpdateInfo:        upd,
 		OAuth:             oauthStatus,
+		OIDC:              oidcStatus,
 		NewPairingCode:    pairing,
 		PairingURL:        pairingURL,
 		GoogleConfigured:  oauthStatus.GoogleConfigured,

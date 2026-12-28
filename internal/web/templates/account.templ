@@ -1,0 +1,99 @@
+package templates
+
+import (
+	"famframe/internal/auth"
+	"time"
+)
+
+type AccountData struct {
+	Shell    ShellProps
+	Passkeys []auth.PasskeyRecord
+	Loc      *time.Location
+}
+
+templ AccountPage(data AccountData) {
+	@AppShell(data.Shell) {
+		<script src="/static/js/passkey.js" defer></script>
+		<div class="max-w-2xl mx-auto space-y-5" x-data="{ keyName: '', busy: false, err: '' }">
+			<div class="flex items-center justify-between gap-3">
+				<div>
+					<h1 class="text-xl sm:text-2xl font-bold tracking-tight text-ink">My Account &amp; Passkeys</h1>
+					<p class="text-sm text-ink-muted">
+						Signed in as <strong class="text-ink">{ data.Shell.Principal.UserName }</strong> ({ data.Shell.Principal.UserEmail })
+					</p>
+				</div>
+				<form method="POST" action="/logout">
+					<button type="submit" class="px-4 py-2 rounded-2xl bg-surface border border-stone-200/80 hover:bg-rose-50 hover:text-rose-700 font-semibold text-sm cursor-pointer whitespace-nowrap card-soft">
+						Sign Out
+					</button>
+				</form>
+			</div>
+
+			<section class="bg-surface rounded-3xl border border-stone-200/75 p-5 sm:p-6 card-soft space-y-4">
+				<div>
+					<h2 class="text-lg font-bold text-ink flex items-center gap-2">
+						<span>🔑</span>
+						<span>Passkeys (Face ID, Touch ID, Android &amp; Windows Hello)</span>
+					</h2>
+					<p class="text-sm text-ink-muted mt-1">
+						Enroll this phone, tablet, or computer so you can sign in with biometrics — no password or Apple/Google developer account required.
+					</p>
+				</div>
+
+				<div x-show="err" x-cloak class="px-4 py-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-sm font-medium" x-text="err"></div>
+
+				<div class="flex flex-col sm:flex-row gap-2.5 items-end">
+					<div class="flex-1 w-full">
+						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Device Name</label>
+						<input
+							x-model="keyName"
+							placeholder="Will's Phone, Kitchen iPad, Work Laptop..."
+							class="w-full h-11 px-4 rounded-2xl border border-stone-200 bg-cream/60 text-sm"
+						/>
+					</div>
+					<button
+						type="button"
+						:disabled="busy"
+						@click="window.famFrameRegisterPasskey(keyName || 'My Device', (e) => err = e, (b) => busy = b)"
+						class="w-full sm:w-auto h-11 px-5 rounded-2xl bg-brand hover:bg-brand-dark text-white font-semibold text-sm shadow-xs cursor-pointer whitespace-nowrap transition disabled:opacity-60"
+					>
+						<span x-text="busy ? 'Waiting for Device...' : '+ Add Passkey'">+ Add Passkey</span>
+					</button>
+				</div>
+
+				if len(data.Passkeys) == 0 {
+					<div class="p-4 rounded-2xl bg-cream/65 border border-stone-200/60 text-xs text-ink-muted">
+						No passkeys enrolled on your account yet. Tap <strong>+ Add Passkey</strong> above to enable Face ID / Touch ID / Windows Hello sign-in.
+					</div>
+				} else {
+					<div class="divide-y divide-stone-100 pt-2">
+						for _, pk := range data.Passkeys {
+							<div class="py-3 flex items-center justify-between gap-3 text-sm">
+								<div class="min-w-0">
+									<div class="font-bold text-ink truncate">🔑 { pk.Name }</div>
+									<div class="text-xs text-ink-muted">
+										Added { pk.CreatedAt.In(data.Loc).Format("Jan 2, 2006") }
+										if pk.LastUsedAt != nil {
+											<span> · Last used { pk.LastUsedAt.In(data.Loc).Format("Jan 2, 3:04 PM") }</span>
+										}
+									</div>
+								</div>
+								<form method="POST" action={ templ.SafeURL("/auth/passkey/" + pk.ID + "/delete") }>
+									<button
+										type="submit"
+										data-confirm-title="Remove Passkey?"
+										data-confirm="Remove this passkey? You will still be able to sign in with your password or other passkeys."
+										data-confirm-btn="Remove"
+										class="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold cursor-pointer"
+									>
+										Remove
+									</button>
+								</form>
+							</div>
+						}
+					</div>
+				}
+			</section>
+		</div>
+	}
+}

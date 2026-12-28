@@ -75,20 +75,20 @@ func (s *Server) handleLoginForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.Auth.AuthenticateRequest(r) != nil {
-		http.Redirect(w, r, "/calendar", http.StatusSeeOther)
+		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
-	s.render(w, r, templates.LoginPage(""))
+	s.render(w, r, templates.LoginPage("", s.loginPageOptions(r)))
 }
 
 func (s *Server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 	token, err := s.Auth.Login(r.Context(), r.FormValue("email"), r.FormValue("password"))
 	if err != nil {
-		s.render(w, r, templates.LoginPage(err.Error()))
+		s.render(w, r, templates.LoginPage(err.Error(), s.loginPageOptions(r)))
 		return
 	}
 	s.Auth.SetSessionCookie(w, token)
-	http.Redirect(w, r, "/calendar", http.StatusSeeOther)
+	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {

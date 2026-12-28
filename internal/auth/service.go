@@ -110,10 +110,44 @@ type UserAccount struct {
 type Service struct {
 	db           *pgxpool.Pool
 	cookieSecure bool
+	baseURL      string
+	encKey       []byte
+	ceremonies   *ceremonyStore
 }
 
-func NewService(db *pgxpool.Pool, cookieSecure bool) *Service {
-	return &Service{db: db, cookieSecure: cookieSecure}
+func NewService(db *pgxpool.Pool, cookieSecure bool, baseURL string, encKey []byte) *Service {
+	return &Service{
+		db:           db,
+		cookieSecure: cookieSecure,
+		baseURL:      strings.TrimRight(baseURL, "/"),
+		encKey:       encKey,
+		ceremonies:   newCeremonyStore(),
+	}
+}
+
+func (s *Service) GetPrimaryHouseholdID(ctx context.Context) (string, error) {
+	var id string
+	err := s.db.QueryRow(ctx, `SELECT id FROM households ORDER BY created_at ASC LIMIT 1`).Scan(&id)
+	return id, err
+}
+
+// LoginByEmail authenticates an existing invited household member by verified SSO email (never auto-creates stranger accounts).
+func (s *Service) LoginByEmail(ctx context.Context, email string) (string, error) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	if email == "" {
+		return "", errors.New("provider did not supply an email address")
+	}
+	var userID, householdID string
+	err := s.db.QueryRow(ctx, `
+		SELECT id, household_id FROM users WHERE LOWER(email) = $1 LIMIT 1
+	`, email).Scan(&userID, &householdID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", fmt.Errorf("no FamFrame account found for %s — ask a parent to add your email under Settings → Family Login Accounts", email)
+		}
+		return "", err
+	}
+	return s.createSession(ctx, userID, householdID)
 }
 
 func (s *Service) HasAnyHousehold(ctx context.Context) (bool, error) {

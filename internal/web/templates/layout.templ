@@ -249,11 +249,15 @@ templ AppShell(props ShellProps) {
 									<span class="w-1.5 h-1.5 rounded-full bg-sage"></span>
 									{ props.Principal.KioskName }
 								</span>
-							} else if props.Principal != nil && props.Principal.Role != "parent" {
-								<span class="hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface border border-stone-200/75 text-ink-muted text-xs font-semibold card-soft">
+							} else if props.Principal != nil {
+								<a
+									href="/account"
+									class="hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface border border-stone-200/75 hover:border-brand/50 text-ink-muted hover:text-ink text-xs font-semibold card-soft transition"
+									title="My Account & Passkeys"
+								>
 									<span class="w-1.5 h-1.5 rounded-full bg-brand"></span>
-									{ props.Principal.UserName }
-								</span>
+									<span>{ props.Principal.UserName }</span>
+								</a>
 							}
 						</div>
 					</header>

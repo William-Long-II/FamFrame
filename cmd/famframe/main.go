@@ -60,7 +60,7 @@ func main() {
 
 	srv := &handlers.Server{
 		Cfg:      cfg,
-		Auth:     auth.NewService(pool, cfg.CookieSecure),
+		Auth:     auth.NewService(pool, cfg.CookieSecure, cfg.BaseURL, cfg.EncryptionKey),
 		Members:  members.NewService(pool),
 		Calendar: calSvc,
 		Chores:   chores.NewService(pool, broker),
