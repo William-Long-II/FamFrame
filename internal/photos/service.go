@@ -1,6 +1,7 @@
 package photos
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/image/draw"
+	_ "golang.org/x/image/webp"
 )
 
 type Album struct {
@@ -158,15 +160,23 @@ func (s *Service) ListScreensaverPhotos(ctx context.Context, householdID string)
 	return list, rows.Err()
 }
 
-// Upload decodes an image, resizes it for crisp wall-frame playback (<=1920px) + thumbnail (<=480px), and stores both.
+// Upload decodes an image, applies EXIF orientation automatically, resizes for crisp wall-frame playback (<=1920px) + thumbnail (<=600px), and stores both.
 func (s *Service) Upload(ctx context.Context, householdID string, albumID *string, caption string, r io.Reader) (*Photo, error) {
-	src, _, err := image.Decode(io.LimitReader(r, 25<<20))
+	raw, err := io.ReadAll(io.LimitReader(r, 25<<20))
 	if err != nil {
-		return nil, fmt.Errorf("unsupported image format (use JPEG, PNG, or GIF): %w", err)
+		return nil, fmt.Errorf("read upload: %w", err)
+	}
+	orient := readJPEGOrientation(raw)
+	src, _, err := image.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return nil, fmt.Errorf("unsupported image format (use JPEG, PNG, WebP, or GIF): %w", err)
+	}
+	if orient > 1 {
+		src = applyOrientation(src, orient)
 	}
 
 	displayImg := resizeFit(src, 1920, 1920)
-	thumbImg := resizeFit(src, 480, 480)
+	thumbImg := resizeFit(src, 600, 600)
 
 	dir := filepath.Join(s.photosDir, householdID)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -203,6 +213,61 @@ func (s *Service) Upload(ctx context.Context, householdID string, albumID *strin
 		s.broker.Publish(householdID, "photos", "refresh")
 	}
 	return &p, nil
+}
+
+// Rotate90 rotates an already-uploaded photo 90° clockwise, rewrites display + thumb with cache-busting filenames, and updates DB dimensions.
+func (s *Service) Rotate90(ctx context.Context, householdID, photoID string) error {
+	var oldFile, oldThumb string
+	err := s.db.QueryRow(ctx, `
+		SELECT filename, thumb_filename FROM photos WHERE id = $1 AND household_id = $2
+	`, photoID, householdID).Scan(&oldFile, &oldThumb)
+	if err != nil {
+		return err
+	}
+
+	dir := filepath.Join(s.photosDir, householdID)
+	f, err := os.Open(filepath.Join(dir, oldFile))
+	if err != nil {
+		return err
+	}
+	src, _, err := image.Decode(f)
+	f.Close()
+	if err != nil {
+		return err
+	}
+
+	rotated := rotate90CW(src)
+	thumb := resizeFit(rotated, 600, 600)
+
+	newID := uuid.NewString()
+	newFile := newID + ".jpg"
+	newThumb := newID + "_thumb.jpg"
+
+	if err := saveJPEG(filepath.Join(dir, newFile), rotated, 88); err != nil {
+		return err
+	}
+	if err := saveJPEG(filepath.Join(dir, newThumb), thumb, 82); err != nil {
+		_ = os.Remove(filepath.Join(dir, newFile))
+		return err
+	}
+
+	b := rotated.Bounds()
+	_, err = s.db.Exec(ctx, `
+		UPDATE photos SET filename = $1, thumb_filename = $2, width = $3, height = $4
+		WHERE id = $5 AND household_id = $6
+	`, newFile, newThumb, b.Dx(), b.Dy(), photoID, householdID)
+	if err != nil {
+		_ = os.Remove(filepath.Join(dir, newFile))
+		_ = os.Remove(filepath.Join(dir, newThumb))
+		return err
+	}
+
+	_ = os.Remove(filepath.Join(dir, oldFile))
+	_ = os.Remove(filepath.Join(dir, oldThumb))
+	if s.broker != nil {
+		s.broker.Publish(householdID, "photos", "refresh")
+	}
+	return nil
 }
 
 func (s *Service) Delete(ctx context.Context, householdID, photoID string) error {

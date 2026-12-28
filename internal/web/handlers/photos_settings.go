@@ -84,10 +84,19 @@ func (s *Server) handlePhotoUpload(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if uploaded == 0 {
-		redirectWithFlash(w, r, "/photos", "", "No valid photos were uploaded (use JPEG, PNG, or GIF).")
+		redirectWithFlash(w, r, "/photos", "", "No valid photos were uploaded (use JPEG, PNG, WebP, or GIF).")
 		return
 	}
 	redirectWithFlash(w, r, "/photos", fmt.Sprintf("Uploaded %d photo(s) to your family frame!", uploaded), "")
+}
+
+func (s *Server) handlePhotoRotate(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	if err := s.Photos.Rotate90(r.Context(), p.HouseholdID, r.PathValue("id")); err != nil {
+		redirectWithFlash(w, r, "/photos", "", "Could not rotate photo: "+err.Error())
+		return
+	}
+	http.Redirect(w, r, "/photos", http.StatusSeeOther)
 }
 
 func (s *Server) handlePhotoDelete(w http.ResponseWriter, r *http.Request) {
@@ -195,6 +204,9 @@ func (s *Server) handleUpdateHousehold(w http.ResponseWriter, r *http.Request) {
 	}
 	if v := strings.TrimSpace(r.FormValue("default_view")); v == "today" || v == "calendar" {
 		cur.DefaultView = v
+	}
+	if v := strings.TrimSpace(r.FormValue("screensaver_fit")); v == "blur_fit" || v == "cover" || v == "contain" {
+		cur.ScreensaverFit = v
 	}
 
 	newCity := strings.TrimSpace(r.FormValue("weather_city"))

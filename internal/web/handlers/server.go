@@ -136,6 +136,7 @@ func (s *Server) Routes() http.Handler {
 	authed.HandleFunc("POST /photos/albums", s.handleAlbumCreate)
 	authed.HandleFunc("POST /photos/albums/{id}/toggle-screensaver", s.requireAdmin(s.handleAlbumToggleScreensaver))
 	authed.HandleFunc("POST /photos/upload", s.handlePhotoUpload)
+	authed.HandleFunc("POST /photos/{id}/rotate", s.requireAdmin(s.handlePhotoRotate))
 	authed.HandleFunc("POST /photos/{id}/delete", s.requireAdmin(s.handlePhotoDelete))
 	authed.HandleFunc("GET /photos/file/{filename}", s.handlePhotoFile)
 

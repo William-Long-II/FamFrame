@@ -12,6 +12,7 @@
       clock24h: Boolean(cfg.clock24h),
       screensaverMinutes: Number(cfg.screensaverMinutes || 0),
       screensaverIntervalSec: Math.max(5, Number(cfg.screensaverIntervalSec || 15)),
+      screensaverFit: cfg.screensaverFit || 'blur_fit',
       sleepEnabled: Boolean(cfg.sleepEnabled),
       sleepStart: cfg.sleepStart || '21:30',
       sleepEnd: cfg.sleepEnd || '06:30',
