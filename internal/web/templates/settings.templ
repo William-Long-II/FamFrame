@@ -11,6 +11,7 @@ type SettingsData struct {
 	Members           []members.Member
 	Connections       []calendar.Connection
 	KioskDevices      []auth.KioskDevice
+	Users             []auth.UserAccount
 	NewPairingCode    *auth.PairingCode
 	PairingURL        string
 	GoogleConfigured  bool
@@ -430,20 +431,56 @@ templ SettingsPage(data SettingsData) {
 				</form>
 			</section>
 
-			<!-- 5. Add Another Adult / Parent Login -->
+			<!-- 5. Family Login Accounts -->
 			<section class="bg-surface rounded-3xl border border-stone-200/75 p-5 sm:p-6 card-soft space-y-4">
 				<div>
-					<h2 class="text-lg font-bold text-ink">Add Family Login Account</h2>
-					<p class="text-sm text-ink-muted">Give another parent or teen their own email/password to sign in on their phone.</p>
+					<h2 class="text-lg font-bold text-ink">Family Login Accounts</h2>
+					<p class="text-sm text-ink-muted">Give parents or kids their own email/password to sign in on their phone. Member accounts can check off chores, view the calendar, and add list items without changing parent settings.</p>
 				</div>
-				<form method="POST" action="/settings/users" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+				if len(data.Users) > 0 {
+					<div class="divide-y divide-stone-100">
+						for _, u := range data.Users {
+							<div class="py-2.5 flex items-center justify-between gap-3 text-sm">
+								<div class="flex items-center gap-2.5 min-w-0">
+									<span class="font-bold text-ink truncate">{ u.Name }</span>
+									<span class="text-xs text-ink-muted truncate">{ u.Email }</span>
+									<span class={ "shrink-0 px-2 py-0.5 rounded-lg text-[10px] font-bold uppercase",
+										templ.KV("bg-brand/12 text-brand", u.Role == "parent"),
+										templ.KV("bg-cream text-ink-muted", u.Role != "parent") }>
+										if u.Role == "parent" {
+											Parent
+										} else {
+											Member / Kid
+										}
+									</span>
+								</div>
+								if data.Shell.Principal != nil && u.ID != data.Shell.Principal.UserID {
+									<form method="POST" action={ templ.SafeURL("/settings/users/" + u.ID + "/delete") }>
+										<button
+											type="submit"
+											data-confirm-title="Remove Login Account?"
+											data-confirm="Remove this family login account? They will be signed out immediately."
+											data-confirm-btn="Remove"
+											class="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold cursor-pointer"
+										>
+											Remove
+										</button>
+									</form>
+								} else {
+									<span class="text-xs text-ink-muted font-medium">You</span>
+								}
+							</div>
+						}
+					</div>
+				}
+				<form method="POST" action="/settings/users" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end pt-3 border-t border-stone-100">
 					<div class="lg:col-span-3">
 						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Name</label>
-						<input name="name" required placeholder="Sarah" class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+						<input name="name" required placeholder="Sarah or Leo" class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
 					</div>
 					<div class="lg:col-span-3">
 						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Email</label>
-						<input name="email" type="email" required placeholder="sarah@example.com" class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+						<input name="email" type="email" required placeholder="leo@famframe.local" class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
 					</div>
 					<div class="lg:col-span-2">
 						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Password</label>
@@ -453,7 +490,7 @@ templ SettingsPage(data SettingsData) {
 						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Role</label>
 						<select name="role" class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm">
 							<option value="parent">Parent</option>
-							<option value="member">Member</option>
+							<option value="member">Member / Kid</option>
 						</select>
 					</div>
 					<div class="sm:col-span-2 lg:col-span-2">

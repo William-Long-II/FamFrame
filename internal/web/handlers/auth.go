@@ -21,7 +21,15 @@ func (s *Server) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
 				http.Redirect(w, r, "/pin?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusSeeOther)
 				return
 			}
-			redirectWithFlash(w, r, "/calendar", "", "Parent account required to access Settings.")
+			if r.Header.Get("HX-Request") == "true" {
+				http.Error(w, "Parent account required", http.StatusForbidden)
+				return
+			}
+			msg := "Parent account required for that action."
+			if strings.HasPrefix(r.URL.Path, "/settings") {
+				msg = "Parent account required to access Settings."
+			}
+			redirectWithFlash(w, r, "/calendar", "", msg)
 			return
 		}
 		next(w, r)

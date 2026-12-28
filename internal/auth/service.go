@@ -49,6 +49,12 @@ func (p *Principal) CanAdmin() bool {
 	return false
 }
 
+// CanAccessSettings reports whether the Settings tab should be shown in navigation.
+// Wall kiosks keep Settings visible so parents can unlock it with the Parent PIN.
+func (p *Principal) CanAccessSettings() bool {
+	return p.Role == "parent" || p.IsKiosk
+}
+
 func FromContext(ctx context.Context) *Principal {
 	p, _ := ctx.Value(ctxKey{}).(*Principal)
 	return p
@@ -89,6 +95,14 @@ type PairingCode struct {
 	Code       string
 	DeviceName string
 	ExpiresAt  time.Time
+}
+
+type UserAccount struct {
+	ID        string
+	Name      string
+	Email     string
+	Role      string
+	CreatedAt time.Time
 }
 
 type Service struct {
@@ -454,6 +468,37 @@ func (s *Service) CreateAdultUser(ctx context.Context, householdID, name, email,
 		INSERT INTO users (household_id, email, name, password_hash, role)
 		VALUES ($1, $2, $3, $4, $5)
 	`, householdID, email, name, hash, role)
+	return err
+}
+
+func (s *Service) ListUsers(ctx context.Context, householdID string) ([]UserAccount, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT id, name, email, role, created_at
+		FROM users
+		WHERE household_id = $1
+		ORDER BY created_at ASC
+	`, householdID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var list []UserAccount
+	for rows.Next() {
+		var u UserAccount
+		if err := rows.Scan(&u.ID, &u.Name, &u.Email, &u.Role, &u.CreatedAt); err != nil {
+			return nil, err
+		}
+		list = append(list, u)
+	}
+	return list, rows.Err()
+}
+
+func (s *Service) DeleteUser(ctx context.Context, householdID, userID, requesterID string) error {
+	if userID == requesterID {
+		return errors.New("you cannot remove your own active login account")
+	}
+	_, err := s.db.Exec(ctx, `DELETE FROM users WHERE id = $1 AND household_id = $2`, userID, householdID)
 	return err
 }
 

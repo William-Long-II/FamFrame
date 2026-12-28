@@ -7,6 +7,7 @@ type PhotosData struct {
 	Albums        []photos.Album
 	ActiveAlbumID string
 	Photos        []photos.Photo
+	CanAdmin      bool
 }
 
 templ PhotosPage(data PhotosData) {
@@ -89,21 +90,25 @@ templ PhotosBoard(data PhotosData) {
 					>
 						{ a.Name } ({ formatInt(a.PhotoCount) })
 					</a>
-					<form method="POST" action={ templ.SafeURL("/photos/albums/" + a.ID + "/toggle-screensaver") }>
-						<button
-							type="submit"
-							class={ "px-3 py-2 text-xs font-semibold border-l border-stone-200/75 cursor-pointer whitespace-nowrap",
-								templ.KV("bg-emerald-50 text-emerald-700", a.InScreensaver),
-								templ.KV("bg-stone-50 text-stone-400", !a.InScreensaver) }
-							title="Toggle inclusion in Photo Frame screensaver"
-						>
-							if a.InScreensaver {
-								Frame On
-							} else {
-								Frame Off
-							}
-						</button>
-					</form>
+					if data.CanAdmin {
+						<form method="POST" action={ templ.SafeURL("/photos/albums/" + a.ID + "/toggle-screensaver") }>
+							<button
+								type="submit"
+								class={ "px-3 py-2 text-xs font-semibold border-l border-stone-200/75 cursor-pointer whitespace-nowrap",
+									templ.KV("bg-emerald-50 text-emerald-700", a.InScreensaver),
+									templ.KV("bg-stone-50 text-stone-400", !a.InScreensaver) }
+								title="Toggle inclusion in Photo Frame screensaver"
+							>
+								if a.InScreensaver {
+									Frame On
+								} else {
+									Frame Off
+								}
+							</button>
+						</form>
+					} else if a.InScreensaver {
+						<span class="px-3 py-2 text-xs font-semibold border-l border-stone-200/75 bg-emerald-50 text-emerald-700 whitespace-nowrap">Frame On</span>
+					}
 				</div>
 			}
 		</div>
@@ -164,11 +169,13 @@ templ PhotosBoard(data PhotosData) {
 								{ p.Caption }
 							</div>
 						}
-						<form method="POST" action={ templ.SafeURL("/photos/" + p.ID + "/delete") } class="absolute top-2.5 right-2.5">
-							<button type="submit" data-confirm-title="Delete Photo?" data-confirm="Permanently delete this photo from your family photo frame?" data-confirm-btn="Delete" class="w-8 h-8 rounded-full bg-black/55 hover:bg-rose-600 text-white flex items-center justify-center cursor-pointer transition" title="Delete photo">
-								@NavIcon("trash", "w-3.5 h-3.5")
-							</button>
-						</form>
+						if data.CanAdmin {
+							<form method="POST" action={ templ.SafeURL("/photos/" + p.ID + "/delete") } class="absolute top-2.5 right-2.5">
+								<button type="submit" data-confirm-title="Delete Photo?" data-confirm="Permanently delete this photo from your family photo frame?" data-confirm-btn="Delete" class="w-8 h-8 rounded-full bg-black/55 hover:bg-rose-600 text-white flex items-center justify-center cursor-pointer transition" title="Delete photo">
+									@NavIcon("trash", "w-3.5 h-3.5")
+								</button>
+							</form>
+						}
 					</div>
 				}
 			</div>

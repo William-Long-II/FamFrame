@@ -25,3 +25,24 @@ func TestMatchesDate(t *testing.T) {
 		t.Fatal("expected once chore not to match different date")
 	}
 }
+
+func TestPeriodWindowStart(t *testing.T) {
+	// Sunday, June 7, 2026 15:30 UTC -> week started Monday, June 1
+	sun := time.Date(2026, 6, 7, 15, 30, 0, 0, time.UTC)
+
+	if start, ok := periodWindowStart(sun, "daily"); !ok || start.Format("2006-01-02") != "2026-06-07" {
+		t.Fatalf("daily start = %v, %v", start, ok)
+	}
+	if start, ok := periodWindowStart(sun, "weekly"); !ok || start.Format("2006-01-02") != "2026-06-01" {
+		t.Fatalf("weekly start = %v, %v", start, ok)
+	}
+	if start, ok := periodWindowStart(sun, "monthly"); !ok || start.Format("2006-01-02") != "2026-06-01" {
+		t.Fatalf("monthly start = %v, %v", start, ok)
+	}
+	if start, ok := periodWindowStart(sun, "one_time"); !ok || !start.IsZero() {
+		t.Fatalf("one_time start = %v, %v", start, ok)
+	}
+	if _, ok := periodWindowStart(sun, "unlimited"); ok {
+		t.Fatal("expected unlimited to be unbounded")
+	}
+}

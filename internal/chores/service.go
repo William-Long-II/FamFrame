@@ -27,12 +27,16 @@ type Chore struct {
 }
 
 type Reward struct {
-	ID          string
-	HouseholdID string
-	Title       string
-	Description string
-	Icon        string
-	StarCost    int
+	ID             string
+	HouseholdID    string
+	Title          string
+	Description    string
+	Icon           string
+	StarCost       int
+	MaxRedemptions int    // 0 = unlimited
+	ResetPeriod    string // "unlimited", "daily", "weekly", "monthly", "one_time"
+	LimitScope     string // "household", "member"
+	UsedInPeriod   int
 }
 
 type Redemption struct {
@@ -252,9 +256,50 @@ func (s *Service) ToggleCompletion(ctx context.Context, householdID, choreID str
 	return nowCompleted, newBalance, nil
 }
 
-func (s *Service) ListRewards(ctx context.Context, householdID string) ([]Reward, error) {
+func normalizeRewardLimit(maxRedemptions int, resetPeriod, limitScope string) (int, string, string) {
+	switch resetPeriod {
+	case "daily", "weekly", "monthly", "one_time":
+	default:
+		resetPeriod = "unlimited"
+	}
+	if resetPeriod == "unlimited" {
+		maxRedemptions = 0
+	} else if maxRedemptions < 1 {
+		maxRedemptions = 1
+	}
+	if limitScope != "member" {
+		limitScope = "household"
+	}
+	return maxRedemptions, resetPeriod, limitScope
+}
+
+// periodWindowStart returns the start timestamp for the current reset period in now's location.
+// For "one_time", bounded=true and start is zero time (meaning all time).
+func periodWindowStart(now time.Time, period string) (time.Time, bool) {
+	loc := now.Location()
+	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
+	switch period {
+	case "daily":
+		return dayStart, true
+	case "weekly":
+		wd := int(dayStart.Weekday())
+		if wd == 0 {
+			wd = 7
+		}
+		return dayStart.AddDate(0, 0, -(wd - 1)), true
+	case "monthly":
+		return time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, loc), true
+	case "one_time":
+		return time.Time{}, true
+	default:
+		return time.Time{}, false
+	}
+}
+
+func (s *Service) ListRewards(ctx context.Context, householdID string, now time.Time) ([]Reward, error) {
 	rows, err := s.db.Query(ctx, `
-		SELECT id, household_id, title, description, icon, star_cost
+		SELECT id, household_id, title, description, icon, star_cost,
+		       max_redemptions, reset_period, limit_scope
 		FROM rewards
 		WHERE household_id = $1 AND active = true
 		ORDER BY star_cost ASC, created_at ASC
@@ -267,15 +312,43 @@ func (s *Service) ListRewards(ctx context.Context, householdID string) ([]Reward
 	var list []Reward
 	for rows.Next() {
 		var r Reward
-		if err := rows.Scan(&r.ID, &r.HouseholdID, &r.Title, &r.Description, &r.Icon, &r.StarCost); err != nil {
+		if err := rows.Scan(
+			&r.ID, &r.HouseholdID, &r.Title, &r.Description, &r.Icon, &r.StarCost,
+			&r.MaxRedemptions, &r.ResetPeriod, &r.LimitScope,
+		); err != nil {
 			return nil, err
 		}
 		list = append(list, r)
 	}
-	return list, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	for i := range list {
+		r := &list[i]
+		if r.MaxRedemptions <= 0 || r.ResetPeriod == "unlimited" {
+			continue
+		}
+		since, bounded := periodWindowStart(now, r.ResetPeriod)
+		if !bounded {
+			continue
+		}
+		if since.IsZero() {
+			_ = s.db.QueryRow(ctx, `
+				SELECT COUNT(*) FROM reward_redemptions
+				WHERE reward_id = $1 AND COALESCE(kind, 'redeem') = 'redeem'
+			`, r.ID).Scan(&r.UsedInPeriod)
+		} else {
+			_ = s.db.QueryRow(ctx, `
+				SELECT COUNT(*) FROM reward_redemptions
+				WHERE reward_id = $1 AND COALESCE(kind, 'redeem') = 'redeem' AND redeemed_at >= $2
+			`, r.ID, since.UTC()).Scan(&r.UsedInPeriod)
+		}
+	}
+	return list, nil
 }
 
-func (s *Service) CreateReward(ctx context.Context, householdID, title, description, icon string, starCost int) error {
+func (s *Service) CreateReward(ctx context.Context, householdID, title, description, icon string, starCost, maxRedemptions int, resetPeriod, limitScope string) error {
 	title = strings.TrimSpace(title)
 	if title == "" {
 		return errors.New("reward title is required")
@@ -286,17 +359,18 @@ func (s *Service) CreateReward(ctx context.Context, householdID, title, descript
 	if starCost < 1 {
 		starCost = 1
 	}
+	maxRedemptions, resetPeriod, limitScope = normalizeRewardLimit(maxRedemptions, resetPeriod, limitScope)
 	_, err := s.db.Exec(ctx, `
-		INSERT INTO rewards (household_id, title, description, icon, star_cost)
-		VALUES ($1, $2, $3, $4, $5)
-	`, householdID, title, strings.TrimSpace(description), icon, starCost)
+		INSERT INTO rewards (household_id, title, description, icon, star_cost, max_redemptions, reset_period, limit_scope)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+	`, householdID, title, strings.TrimSpace(description), icon, starCost, maxRedemptions, resetPeriod, limitScope)
 	if err == nil && s.broker != nil {
 		s.broker.Publish(householdID, "chores", "refresh")
 	}
 	return err
 }
 
-func (s *Service) UpdateReward(ctx context.Context, householdID, rewardID, title, description, icon string, starCost int) error {
+func (s *Service) UpdateReward(ctx context.Context, householdID, rewardID, title, description, icon string, starCost, maxRedemptions int, resetPeriod, limitScope string) error {
 	title = strings.TrimSpace(title)
 	if title == "" {
 		return errors.New("reward title is required")
@@ -307,11 +381,13 @@ func (s *Service) UpdateReward(ctx context.Context, householdID, rewardID, title
 	if starCost < 1 {
 		starCost = 1
 	}
+	maxRedemptions, resetPeriod, limitScope = normalizeRewardLimit(maxRedemptions, resetPeriod, limitScope)
 	_, err := s.db.Exec(ctx, `
 		UPDATE rewards
-		SET title = $1, description = $2, icon = $3, star_cost = $4
-		WHERE id = $5 AND household_id = $6
-	`, title, strings.TrimSpace(description), icon, starCost, rewardID, householdID)
+		SET title = $1, description = $2, icon = $3, star_cost = $4,
+		    max_redemptions = $5, reset_period = $6, limit_scope = $7
+		WHERE id = $8 AND household_id = $9
+	`, title, strings.TrimSpace(description), icon, starCost, maxRedemptions, resetPeriod, limitScope, rewardID, householdID)
 	if err == nil && s.broker != nil {
 		s.broker.Publish(householdID, "chores", "refresh")
 	}
@@ -373,18 +449,76 @@ func (s *Service) DeleteReward(ctx context.Context, householdID, rewardID string
 	return err
 }
 
-func (s *Service) RedeemReward(ctx context.Context, householdID, rewardID, memberID string) error {
+func (s *Service) RedeemReward(ctx context.Context, householdID, rewardID, memberID string, now time.Time) error {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
 
-	var title string
-	var cost int
-	err = tx.QueryRow(ctx, `SELECT title, star_cost FROM rewards WHERE id = $1 AND household_id = $2`, rewardID, householdID).Scan(&title, &cost)
+	var title, resetPeriod, limitScope string
+	var cost, maxRedemptions int
+	err = tx.QueryRow(ctx, `
+		SELECT title, star_cost, max_redemptions, reset_period, limit_scope
+		FROM rewards
+		WHERE id = $1 AND household_id = $2
+		FOR UPDATE
+	`, rewardID, householdID).Scan(&title, &cost, &maxRedemptions, &resetPeriod, &limitScope)
 	if err != nil {
 		return err
+	}
+
+	if maxRedemptions > 0 && resetPeriod != "unlimited" {
+		since, bounded := periodWindowStart(now, resetPeriod)
+		if bounded {
+			var used int
+			switch {
+			case limitScope == "member" && since.IsZero():
+				err = tx.QueryRow(ctx, `
+					SELECT COUNT(*) FROM reward_redemptions
+					WHERE reward_id = $1 AND member_id = $2 AND COALESCE(kind, 'redeem') = 'redeem'
+				`, rewardID, memberID).Scan(&used)
+			case limitScope == "member":
+				err = tx.QueryRow(ctx, `
+					SELECT COUNT(*) FROM reward_redemptions
+					WHERE reward_id = $1 AND member_id = $2 AND COALESCE(kind, 'redeem') = 'redeem' AND redeemed_at >= $3
+				`, rewardID, memberID, since.UTC()).Scan(&used)
+			case since.IsZero():
+				err = tx.QueryRow(ctx, `
+					SELECT COUNT(*) FROM reward_redemptions
+					WHERE reward_id = $1 AND COALESCE(kind, 'redeem') = 'redeem'
+				`, rewardID).Scan(&used)
+			default:
+				err = tx.QueryRow(ctx, `
+					SELECT COUNT(*) FROM reward_redemptions
+					WHERE reward_id = $1 AND COALESCE(kind, 'redeem') = 'redeem' AND redeemed_at >= $2
+				`, rewardID, since.UTC()).Scan(&used)
+			}
+			if err != nil {
+				return err
+			}
+			if used >= maxRedemptions {
+				switch resetPeriod {
+				case "daily":
+					if limitScope == "member" {
+						return errors.New("already redeemed the daily limit for this reward")
+					}
+					return errors.New("already claimed for today — resets tomorrow")
+				case "weekly":
+					if limitScope == "member" {
+						return errors.New("already redeemed the weekly limit for this reward")
+					}
+					return errors.New("already claimed for this week — resets Monday")
+				case "monthly":
+					if limitScope == "member" {
+						return errors.New("already redeemed the monthly limit for this reward")
+					}
+					return errors.New("already claimed for this month")
+				default:
+					return errors.New("this limited reward has already been claimed")
+				}
+			}
+		}
 	}
 
 	var balance int
@@ -393,7 +527,7 @@ func (s *Service) RedeemReward(ctx context.Context, householdID, rewardID, membe
 		return err
 	}
 	if balance < cost {
-		return errors.New("not enough stars yet")
+		return errors.New("not enough points yet")
 	}
 
 	if _, err := tx.Exec(ctx, `UPDATE family_members SET star_balance = star_balance - $1 WHERE id = $2`, cost, memberID); err != nil {

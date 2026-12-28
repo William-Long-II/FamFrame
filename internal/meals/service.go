@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"famframe/internal/lists"
 	"famframe/internal/sse"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -218,11 +219,28 @@ func (s *Service) SendRecipeToGrocery(ctx context.Context, householdID, recipeID
 		if ing == "" {
 			continue
 		}
-		if _, err := s.db.Exec(ctx, `
-			INSERT INTO list_items (list_id, text, category)
-			VALUES ($1, $2, 'From Meals')
-		`, listID, ing); err == nil {
-			added++
+		qty, name := lists.ParseIngredientLine(ing)
+		if name == "" {
+			name = ing
+		}
+		var existingID, existingQty string
+		err := s.db.QueryRow(ctx, `
+			SELECT id, quantity FROM list_items
+			WHERE list_id = $1 AND checked = false AND LOWER(TRIM(text)) = LOWER($2)
+			LIMIT 1
+		`, listID, name).Scan(&existingID, &existingQty)
+		if err == nil {
+			merged := lists.CombineQuantities(existingQty, qty)
+			if _, err := s.db.Exec(ctx, `UPDATE list_items SET quantity = $1 WHERE id = $2`, merged, existingID); err == nil {
+				added++
+			}
+		} else {
+			if _, err := s.db.Exec(ctx, `
+				INSERT INTO list_items (list_id, text, quantity, category)
+				VALUES ($1, $2, $3, 'From Meals')
+			`, listID, name, qty); err == nil {
+				added++
+			}
 		}
 	}
 	if added > 0 && s.broker != nil {

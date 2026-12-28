@@ -32,6 +32,7 @@ func (s *Server) handlePhotos(w http.ResponseWriter, r *http.Request) {
 		Albums:        albums,
 		ActiveAlbumID: albumID,
 		Photos:        photoList,
+		CanAdmin:      p.CanAdmin(),
 	}
 	if r.URL.Query().Get("partial") == "1" {
 		s.render(w, r, templates.PhotosBoard(data))
@@ -112,6 +113,7 @@ func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, pairing 
 	mems, _ := s.Members.List(r.Context(), p.HouseholdID)
 	conns, _ := s.Calendar.ListConnections(r.Context(), p.HouseholdID)
 	kiosks, _ := s.Auth.ListKioskDevices(r.Context(), p.HouseholdID)
+	users, _ := s.Auth.ListUsers(r.Context(), p.HouseholdID)
 
 	if pairing == nil {
 		if qCode := strings.TrimSpace(r.URL.Query().Get("pair_code")); qCode != "" {
@@ -131,6 +133,7 @@ func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, pairing 
 		Members:           mems,
 		Connections:       conns,
 		KioskDevices:      kiosks,
+		Users:             users,
 		NewPairingCode:    pairing,
 		PairingURL:        pairingURL,
 		GoogleConfigured:  s.Cfg.GoogleOAuthConfigured(),
@@ -295,6 +298,15 @@ func (s *Server) handleUserCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	redirectWithFlash(w, r, "/settings", "Login account created!", "")
+}
+
+func (s *Server) handleUserDelete(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	if err := s.Auth.DeleteUser(r.Context(), p.HouseholdID, r.PathValue("id"), p.UserID); err != nil {
+		redirectWithFlash(w, r, "/settings", "", err.Error())
+		return
+	}
+	redirectWithFlash(w, r, "/settings", "Login account removed.", "")
 }
 
 // --- Calendar Sync Handlers ---

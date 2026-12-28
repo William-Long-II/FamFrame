@@ -85,7 +85,7 @@ func (s *Server) Routes() http.Handler {
 
 	// Chores & Rewards
 	authed.HandleFunc("GET /chores", s.handleChores)
-	authed.HandleFunc("POST /chores", s.handleChoreCreate)
+	authed.HandleFunc("POST /chores", s.requireAdmin(s.handleChoreCreate))
 	authed.HandleFunc("POST /chores/{id}/toggle", s.handleChoreToggle)
 	authed.HandleFunc("POST /chores/{id}/update", s.requireAdmin(s.handleChoreUpdate))
 	authed.HandleFunc("POST /chores/{id}/delete", s.requireAdmin(s.handleChoreDelete))
@@ -100,29 +100,30 @@ func (s *Server) Routes() http.Handler {
 	authed.HandleFunc("POST /meals/plan", s.handleMealUpsert)
 	authed.HandleFunc("POST /meals/recipes", s.handleRecipeCreate)
 	authed.HandleFunc("POST /meals/recipes/{id}/update", s.handleRecipeUpdate)
-	authed.HandleFunc("POST /meals/recipes/{id}/delete", s.handleRecipeDelete)
+	authed.HandleFunc("POST /meals/recipes/{id}/delete", s.requireAdmin(s.handleRecipeDelete))
 	authed.HandleFunc("POST /meals/recipes/{id}/to-grocery", s.handleRecipeToGrocery)
 
 	// Shared Lists & Shopping Trips
 	authed.HandleFunc("GET /lists", s.handleLists)
 	authed.HandleFunc("POST /lists", s.handleListCreate)
 	authed.HandleFunc("POST /lists/{id}/update", s.handleListUpdate)
-	authed.HandleFunc("POST /lists/{id}/delete", s.handleListDelete)
+	authed.HandleFunc("POST /lists/{id}/delete", s.requireAdmin(s.handleListDelete))
 	authed.HandleFunc("POST /lists/{id}/items", s.handleListItemAdd)
 	authed.HandleFunc("POST /lists/{id}/quick-add", s.handleListQuickAdd)
 	authed.HandleFunc("POST /lists/{id}/clear-checked", s.handleListClearChecked)
 	authed.HandleFunc("POST /lists/{id}/complete-trip", s.handleListCompleteTrip)
 	authed.HandleFunc("POST /lists/items/{id}/toggle", s.handleListItemToggle)
+	authed.HandleFunc("POST /lists/items/{id}/qty", s.handleListItemQty)
 	authed.HandleFunc("POST /lists/items/{id}/delete", s.handleListItemDelete)
 	authed.HandleFunc("POST /lists/trips/{id}/readd-all", s.handleTripReaddAll)
-	authed.HandleFunc("POST /lists/trips/{id}/delete", s.handleTripDelete)
+	authed.HandleFunc("POST /lists/trips/{id}/delete", s.requireAdmin(s.handleTripDelete))
 
 	// Photos
 	authed.HandleFunc("GET /photos", s.handlePhotos)
 	authed.HandleFunc("POST /photos/albums", s.handleAlbumCreate)
-	authed.HandleFunc("POST /photos/albums/{id}/toggle-screensaver", s.handleAlbumToggleScreensaver)
+	authed.HandleFunc("POST /photos/albums/{id}/toggle-screensaver", s.requireAdmin(s.handleAlbumToggleScreensaver))
 	authed.HandleFunc("POST /photos/upload", s.handlePhotoUpload)
-	authed.HandleFunc("POST /photos/{id}/delete", s.handlePhotoDelete)
+	authed.HandleFunc("POST /photos/{id}/delete", s.requireAdmin(s.handlePhotoDelete))
 	authed.HandleFunc("GET /photos/file/{filename}", s.handlePhotoFile)
 
 	// Settings (PIN-protected on Kiosk if Parent PIN is set)
@@ -136,6 +137,7 @@ func (s *Server) Routes() http.Handler {
 	authed.HandleFunc("GET /settings/kiosk/qr/{code}", s.requireAdmin(s.handleKioskQR))
 	authed.HandleFunc("POST /settings/kiosk/{id}/revoke", s.requireAdmin(s.handleRevokeKiosk))
 	authed.HandleFunc("POST /settings/users", s.requireAdmin(s.handleUserCreate))
+	authed.HandleFunc("POST /settings/users/{id}/delete", s.requireAdmin(s.handleUserDelete))
 
 	// Calendar Sync Connections
 	authed.HandleFunc("POST /settings/calendars/ics", s.requireAdmin(s.handleAddICS))

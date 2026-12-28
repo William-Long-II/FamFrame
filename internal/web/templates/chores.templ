@@ -63,10 +63,65 @@ func openChoreEditJS(c chores.Chore) string {
 }
 
 func openRewardEditJS(r chores.Reward) string {
+	maxQty := r.MaxRedemptions
+	if maxQty < 1 {
+		maxQty = 1
+	}
+	reset := r.ResetPeriod
+	if reset == "" {
+		reset = "unlimited"
+	}
+	scope := r.LimitScope
+	if scope == "" {
+		scope = "household"
+	}
 	return fmt.Sprintf(
-		"editReward={open:true,id:%s,title:%s,description:%s,icon:%s,cost:%d}",
+		"editReward={open:true,id:%s,title:%s,description:%s,icon:%s,cost:%d,max:%d,resetPeriod:%s,scope:%s}",
 		jsQuote(r.ID), jsQuote(r.Title), jsQuote(r.Description), jsQuote(r.Icon), r.StarCost,
+		maxQty, jsQuote(reset), jsQuote(scope),
 	)
+}
+
+func rewardPeriodSuffix(period string) string {
+	switch period {
+	case "daily":
+		return "today"
+	case "weekly":
+		return "this week"
+	case "monthly":
+		return "this month"
+	case "one_time":
+		return "total"
+	default:
+		return ""
+	}
+}
+
+func rewardPerLabel(period string) string {
+	switch period {
+	case "daily":
+		return "day"
+	case "weekly":
+		return "week"
+	case "monthly":
+		return "month"
+	case "one_time":
+		return "one-time"
+	default:
+		return ""
+	}
+}
+
+func rewardIsSoldOut(r chores.Reward) bool {
+	return r.ResetPeriod != "unlimited" && r.MaxRedemptions > 0 && r.LimitScope != "member" && r.UsedInPeriod >= r.MaxRedemptions
+}
+
+func rewardRemaining(r chores.Reward) int {
+	rem := r.MaxRedemptions - r.UsedInPeriod
+	if rem < 0 {
+		return 0
+	}
+	return rem
 }
 
 func openStarAdjustJS(m members.Member) string {
@@ -100,8 +155,9 @@ templ ChoresBoard(data ChoresData) {
 			showChoreForm: false,
 			showRewardForm: false,
 			newRecurrence: 'daily',
+			newRewardReset: 'unlimited',
 			editChore: { open: false, id: '', memberId: '', title: '', icon: '✨', timeOfDay: 'anytime', recurrence: 'daily', stars: 1, days: [1,3,5] },
-			editReward: { open: false, id: '', title: '', description: '', icon: '🎁', cost: 10 },
+			editReward: { open: false, id: '', title: '', description: '', icon: '🎁', cost: 10, max: 1, resetPeriod: 'unlimited', scope: 'household' },
 			adjustStars: { open: false, memberId: '', memberName: '', direction: 'bonus', amount: 1, reason: '' }
 		}"
 		@keydown.escape.window="showChoreForm = false; showRewardForm = false; editChore.open = false; editReward.open = false; adjustStars.open = false"
@@ -140,15 +196,17 @@ templ ChoresBoard(data ChoresData) {
 							@NavIcon("chevron-right", "w-4 h-4")
 						</a>
 					</div>
-					<button
-						type="button"
-						@click="showChoreForm = !showChoreForm"
-						:class="showChoreForm ? 'bg-cream text-ink hover:bg-cream-dark' : 'bg-brand hover:bg-brand-dark text-white'"
-						class="inline-flex items-center gap-1.5 px-3.5 sm:px-4 h-9 sm:h-10 rounded-2xl font-semibold text-xs sm:text-sm shadow-xs cursor-pointer whitespace-nowrap transition"
-					>
-						<span x-show="!showChoreForm" class="inline-flex items-center gap-1.5">@NavIcon("plus", "w-4 h-4") <span>Add Chore</span></span>
-						<span x-show="showChoreForm" x-cloak>✕ Close</span>
-					</button>
+					if data.CanAdmin {
+						<button
+							type="button"
+							@click="showChoreForm = !showChoreForm"
+							:class="showChoreForm ? 'bg-cream text-ink hover:bg-cream-dark' : 'bg-brand hover:bg-brand-dark text-white'"
+							class="inline-flex items-center gap-1.5 px-3.5 sm:px-4 h-9 sm:h-10 rounded-2xl font-semibold text-xs sm:text-sm shadow-xs cursor-pointer whitespace-nowrap transition"
+						>
+							<span x-show="!showChoreForm" class="inline-flex items-center gap-1.5">@NavIcon("plus", "w-4 h-4") <span>Add Chore</span></span>
+							<span x-show="showChoreForm" x-cloak>✕ Close</span>
+						</button>
+					}
 				} else {
 					if data.CanAdmin {
 						<button
@@ -165,8 +223,9 @@ templ ChoresBoard(data ChoresData) {
 			</div>
 		</div>
 
-		<!-- Add Chore Drawer -->
-		<div x-show="showChoreForm" x-cloak class="bg-surface rounded-3xl border border-stone-200/75 p-5 card-soft space-y-3">
+		if data.CanAdmin {
+			<!-- Add Chore Drawer -->
+			<div x-show="showChoreForm" x-cloak class="bg-surface rounded-3xl border border-stone-200/75 p-5 card-soft space-y-3">
 			<h3 class="text-base font-bold text-ink">Create a Chore</h3>
 			<form method="POST" action="/chores" class="space-y-3">
 				<input type="hidden" name="date" value={ data.DateKey }/>
@@ -231,32 +290,58 @@ templ ChoresBoard(data ChoresData) {
 		</div>
 
 		<!-- Add Reward Drawer -->
-		<div x-show="showRewardForm" x-cloak class="bg-surface rounded-3xl border border-stone-200/75 p-5 card-soft">
-			<h3 class="text-base font-bold text-ink mb-3">Add Reward to Store</h3>
-			<form method="POST" action="/chores/rewards" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
-				<div class="sm:col-span-2 lg:col-span-4">
-					<label class="block text-xs font-semibold text-ink-muted mb-1.5">Reward Title</label>
-					<input name="title" required placeholder="30 min extra screen time, Pick Friday dinner..." class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
-				</div>
-				<div class="sm:col-span-2 lg:col-span-4">
-					<label class="block text-xs font-semibold text-ink-muted mb-1.5">Description</label>
-					<input name="description" placeholder="Optional details" class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
-				</div>
-				<div class="lg:col-span-2 flex gap-2 items-end">
-					<div class="w-14 shrink-0">
-						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Icon</label>
-						@EmojiPicker("icon", "🎁", []string{"🎁", "🎮", "🍦", "🍕", "🎬", "🎨", "🚲", "🏊", "🍿", "⭐", "🎟️", "🧸"})
+		<div x-show="showRewardForm" x-cloak class="bg-surface rounded-3xl border border-stone-200/75 p-5 card-soft space-y-3">
+			<h3 class="text-base font-bold text-ink">Add Reward to Store</h3>
+			<form method="POST" action="/chores/rewards" class="space-y-3">
+				<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+					<div class="sm:col-span-2 lg:col-span-5">
+						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Reward Title</label>
+						<input name="title" required placeholder="Pick Friday night movie, 30 min screen time..." class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
 					</div>
-					<div class="flex-1">
-						<label class="block text-xs font-semibold text-ink-muted mb-1.5">{ rewardIcon(data.Shell) } Cost</label>
-						<input name="star_cost" type="number" min="1" value="10" class="w-full h-11 px-2.5 rounded-2xl border border-stone-200 bg-cream/60 font-bold text-sm text-center"/>
+					<div class="sm:col-span-2 lg:col-span-4">
+						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Description</label>
+						<input name="description" placeholder="Optional details" class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+					</div>
+					<div class="sm:col-span-2 lg:col-span-3 flex gap-2 items-end">
+						<div class="w-14 shrink-0">
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Icon</label>
+							@EmojiPicker("icon", "🎁", []string{"🎁", "🎮", "🍦", "🍕", "🎬", "🎨", "🚲", "🏊", "🍿", "⭐", "🎟️", "🧸"})
+						</div>
+						<div class="flex-1">
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">{ rewardIcon(data.Shell) } Cost</label>
+							<input name="star_cost" type="number" min="1" value="10" class="w-full h-11 px-2.5 rounded-2xl border border-stone-200 bg-cream/60 font-bold text-sm text-center"/>
+						</div>
 					</div>
 				</div>
-				<div class="lg:col-span-2">
-					<button type="submit" class="w-full h-11 px-4 rounded-2xl bg-sage text-white font-semibold text-sm cursor-pointer hover:opacity-90 whitespace-nowrap transition">Add Reward</button>
+				<div class="flex flex-wrap items-end justify-between gap-3 pt-2 border-t border-stone-100">
+					<div class="flex flex-wrap items-end gap-3">
+						<div class="w-48">
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Availability Limit</label>
+							<select name="reset_period" x-model="newRewardReset" class="w-full h-11 px-3 rounded-2xl border border-stone-200 bg-cream/60 text-sm">
+								<option value="unlimited">Unlimited</option>
+								<option value="daily">Resets Daily</option>
+								<option value="weekly">Resets Weekly (Mon)</option>
+								<option value="monthly">Resets Monthly</option>
+								<option value="one_time">One-Time Limited</option>
+							</select>
+						</div>
+						<div x-show="newRewardReset !== 'unlimited'" x-cloak class="w-24">
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Max Qty</label>
+							<input name="max_redemptions" type="number" min="1" max="99" value="1" class="w-full h-11 px-3 rounded-2xl border border-stone-200 bg-cream/60 text-center font-bold text-sm"/>
+						</div>
+						<div x-show="newRewardReset !== 'unlimited'" x-cloak class="w-52">
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Who Shares This Limit?</label>
+							<select name="limit_scope" class="w-full h-11 px-3 rounded-2xl border border-stone-200 bg-cream/60 text-sm">
+								<option value="household">Shared (Whole Family)</option>
+								<option value="member">Per Person</option>
+							</select>
+						</div>
+					</div>
+					<button type="submit" class="h-11 px-6 rounded-2xl bg-sage text-white font-semibold text-sm cursor-pointer hover:opacity-90 whitespace-nowrap transition ml-auto">Add Reward</button>
 				</div>
 			</form>
 		</div>
+		}
 
 		if data.Tab == "rewards" {
 			@rewardsStoreView(data)
@@ -264,9 +349,10 @@ templ ChoresBoard(data ChoresData) {
 			@choresColumnsView(data)
 		}
 
-		<!-- Edit Chore Modal -->
-		<div
-			x-show="editChore.open"
+		if data.CanAdmin {
+			<!-- Edit Chore Modal -->
+			<div
+				x-show="editChore.open"
 			x-cloak
 			class="fixed inset-0 z-40 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
 			@click.self="editChore.open = false"
@@ -369,9 +455,34 @@ templ ChoresBoard(data ChoresData) {
 						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Description</label>
 						<input name="description" x-model="editReward.description" placeholder="Optional details" class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
 					</div>
-					<div>
-						<label class="block text-xs font-semibold text-ink-muted mb-1.5">{ rewardIcon(data.Shell) } { rewardUnit(data.Shell) } Cost</label>
-						<input name="star_cost" type="number" min="1" x-model="editReward.cost" class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 font-bold text-sm"/>
+					<div class="grid grid-cols-2 gap-3">
+						<div>
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">{ rewardIcon(data.Shell) } { rewardUnit(data.Shell) } Cost</label>
+							<input name="star_cost" type="number" min="1" x-model="editReward.cost" class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 font-bold text-sm"/>
+						</div>
+						<div>
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Availability Limit</label>
+							<select name="reset_period" x-model="editReward.resetPeriod" class="w-full h-11 px-3 rounded-2xl border border-stone-200 bg-cream/60 text-sm">
+								<option value="unlimited">Unlimited</option>
+								<option value="daily">Resets Daily</option>
+								<option value="weekly">Resets Weekly (Mon)</option>
+								<option value="monthly">Resets Monthly</option>
+								<option value="one_time">One-Time</option>
+							</select>
+						</div>
+					</div>
+					<div x-show="editReward.resetPeriod !== 'unlimited'" x-cloak class="grid grid-cols-3 gap-3">
+						<div>
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Max Qty</label>
+							<input name="max_redemptions" type="number" min="1" max="99" x-model="editReward.max" class="w-full h-11 px-3 rounded-2xl border border-stone-200 bg-cream/60 text-center font-bold text-sm"/>
+						</div>
+						<div class="col-span-2">
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Limit Scope</label>
+							<select name="limit_scope" x-model="editReward.scope" class="w-full h-11 px-3 rounded-2xl border border-stone-200 bg-cream/60 text-sm">
+								<option value="household">Shared (Whole Family)</option>
+								<option value="member">Per Person</option>
+							</select>
+						</div>
 					</div>
 					<div class="flex justify-end gap-2 pt-1">
 						<button type="button" @click="editReward.open = false" class="px-4 py-2.5 rounded-2xl bg-cream hover:bg-cream-dark text-ink-muted font-semibold text-sm cursor-pointer">Cancel</button>
@@ -433,6 +544,7 @@ templ ChoresBoard(data ChoresData) {
 				</form>
 			</div>
 		</div>
+		}
 	</div>
 }
 
@@ -591,7 +703,11 @@ templ rewardsStoreView(data ChoresData) {
 				<div class="sm:col-span-2 lg:col-span-3 bg-surface rounded-3xl border border-stone-200/75 card-soft p-10 text-center space-y-2">
 					<div class="text-4xl">🎁</div>
 					<div class="font-bold text-lg text-ink">No rewards in the store yet</div>
-					<p class="text-sm text-ink-muted">Tap "+ Add Reward" to set up rewards like extra screen time, ice cream trips, or picking movie night.</p>
+					if data.CanAdmin {
+						<p class="text-sm text-ink-muted">Tap "+ Add Reward" to set up rewards like extra screen time, ice cream trips, or picking movie night.</p>
+					} else {
+						<p class="text-sm text-ink-muted">Ask a parent to add rewards to the store!</p>
+					}
 				</div>
 			}
 			for _, r := range data.Rewards {
@@ -600,9 +716,26 @@ templ rewardsStoreView(data ChoresData) {
 						<div class="flex items-center gap-3 min-w-0">
 							<div class="w-12 h-12 rounded-2xl bg-amber-50 flex items-center justify-center text-2xl shrink-0">{ r.Icon }</div>
 							<div class="min-w-0">
-								<h3 class="font-bold text-ink text-base truncate">{ r.Title }</h3>
+								<h3 class="font-bold text-ink text-base leading-snug">{ r.Title }</h3>
 								if r.Description != "" {
 									<p class="text-xs text-ink-muted mt-0.5">{ r.Description }</p>
+								}
+								if r.ResetPeriod != "unlimited" && r.MaxRedemptions > 0 {
+									<div class="mt-1.5 flex items-center gap-1.5 flex-wrap">
+										if r.LimitScope == "member" {
+											<span class="px-2 py-0.5 rounded-lg bg-cream text-ink-muted text-[11px] font-semibold">
+												Limit { formatInt(r.MaxRedemptions) }/{ rewardPerLabel(r.ResetPeriod) } each
+											</span>
+										} else if rewardIsSoldOut(r) {
+											<span class="px-2 py-0.5 rounded-lg bg-stone-100 text-ink-muted text-[11px] font-bold">
+												Claimed { rewardPeriodSuffix(r.ResetPeriod) }
+											</span>
+										} else {
+											<span class="px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-700 text-[11px] font-bold">
+												{ formatInt(rewardRemaining(r)) }/{ formatInt(r.MaxRedemptions) } left { rewardPeriodSuffix(r.ResetPeriod) }
+											</span>
+										}
+									</div>
 								}
 							</div>
 						</div>
@@ -610,12 +743,16 @@ templ rewardsStoreView(data ChoresData) {
 					</div>
 
 					<form method="POST" action={ templ.SafeURL("/chores/rewards/" + r.ID + "/redeem") } class="flex items-center gap-2 pt-3 border-t border-stone-100">
-						<select name="member_id" class="flex-1 min-w-0 h-10 px-3 rounded-xl border border-stone-200 bg-cream/60 text-sm font-medium">
+						<select name="member_id" disabled?={ rewardIsSoldOut(r) } class="flex-1 min-w-0 h-10 px-3 rounded-xl border border-stone-200 bg-cream/60 text-sm font-medium disabled:opacity-50">
 							for _, m := range data.Members {
 								<option value={ m.ID }>{ m.AvatarEmoji } { m.Name } ({ rewardIcon(data.Shell) } { formatInt(m.StarBalance) })</option>
 							}
 						</select>
-						<button type="submit" class="h-10 px-4 rounded-xl bg-brand hover:bg-brand-dark text-white font-semibold text-sm cursor-pointer whitespace-nowrap">Redeem</button>
+						if rewardIsSoldOut(r) {
+							<button type="button" disabled class="h-10 px-4 rounded-xl bg-cream text-ink-muted font-semibold text-sm opacity-65 cursor-not-allowed whitespace-nowrap">Claimed</button>
+						} else {
+							<button type="submit" class="h-10 px-4 rounded-xl bg-brand hover:bg-brand-dark text-white font-semibold text-sm cursor-pointer whitespace-nowrap">Redeem</button>
+						}
 						if data.CanAdmin {
 							<button
 								type="button"

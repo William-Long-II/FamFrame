@@ -14,6 +14,7 @@ type ListsData struct {
 	Trips      []lists.Trip
 	Staples    []lists.Staple
 	Loc        *time.Location
+	CanAdmin   bool
 }
 
 func checkedCount(items []lists.Item) int {
@@ -34,10 +35,14 @@ func plainUncheckedText(items []lists.Item) string {
 	var lines []string
 	for _, it := range items {
 		if !it.Checked {
+			label := it.Text
+			if it.Quantity != "" {
+				label = it.Quantity + " " + label
+			}
 			if it.Category != "" {
-				lines = append(lines, "- "+it.Text+" ("+it.Category+")")
+				lines = append(lines, "- "+label+" ("+it.Category+")")
 			} else {
-				lines = append(lines, "- "+it.Text)
+				lines = append(lines, "- "+label)
 			}
 		}
 	}
@@ -186,7 +191,7 @@ templ ListsBoard(data ListsData) {
 							@NavIcon("pencil", "w-4 h-4")
 						</button>
 
-						if len(data.Lists) > 1 {
+						if data.CanAdmin && len(data.Lists) > 1 {
 							<form method="POST" action={ templ.SafeURL("/lists/" + data.ActiveList.ID + "/delete") }>
 								<button
 									type="submit"
@@ -213,11 +218,16 @@ templ ListsBoard(data ListsData) {
 					<input
 						name="text"
 						required
-						placeholder="Add an item (e.g. Milk, Eggs)..."
+						placeholder="Add an item (e.g. Milk, 2 lbs Chicken)..."
 						class="flex-1 h-11 px-4 rounded-2xl border border-stone-200 bg-cream/60 focus:bg-white text-sm sm:text-base"
 					/>
+					<input
+						name="quantity"
+						placeholder="Qty (2, 1 lb)"
+						class="sm:w-28 h-11 px-3 rounded-2xl border border-stone-200 bg-cream/60 focus:bg-white text-sm"
+					/>
 					<div
-						class="relative sm:w-48"
+						class="relative sm:w-44"
 						x-data="{ open: false, cat: '' }"
 						@click.outside="open = false"
 					>
@@ -316,12 +326,52 @@ templ ListsBoard(data ListsData) {
 										templ.KV("text-ink", !it.Checked) }>
 										{ it.Text }
 									</span>
+									if it.Checked && it.Quantity != "" {
+										<span class="shrink-0 px-2 py-0.5 rounded-lg bg-surface border border-stone-200/70 text-xs font-bold text-ink-muted">
+											{ it.Quantity }
+										</span>
+									}
 									if it.Category != "" {
-										<span class="shrink-0 px-2.5 py-0.5 rounded-full bg-surface border border-stone-200/80 text-xs font-medium text-ink-muted">
+										<span class="hidden sm:inline shrink-0 px-2.5 py-0.5 rounded-full bg-surface border border-stone-200/80 text-xs font-medium text-ink-muted">
 											{ it.Category }
 										</span>
 									}
 								</button>
+								if !it.Checked {
+									<div class="inline-flex items-center rounded-xl bg-surface border border-stone-200/80 overflow-hidden shrink-0">
+										<button
+											type="button"
+											hx-post={ "/lists/items/" + it.ID + "/qty?delta=-1" }
+											hx-target="#lists-board"
+											hx-swap="outerHTML"
+											class="w-7 h-8 flex items-center justify-center text-ink-muted hover:text-ink hover:bg-cream-dark font-bold text-sm cursor-pointer transition"
+											title="Decrease quantity"
+											aria-label="Decrease quantity"
+										>
+											−
+										</button>
+										<span class={ "px-2 text-xs font-bold tabular-nums whitespace-nowrap",
+											templ.KV("text-brand", it.Quantity != ""),
+											templ.KV("text-ink-muted", it.Quantity == "") }>
+											if it.Quantity != "" {
+												{ it.Quantity }
+											} else {
+												1
+											}
+										</span>
+										<button
+											type="button"
+											hx-post={ "/lists/items/" + it.ID + "/qty?delta=1" }
+											hx-target="#lists-board"
+											hx-swap="outerHTML"
+											class="w-7 h-8 flex items-center justify-center text-ink-muted hover:text-ink hover:bg-cream-dark font-bold text-sm cursor-pointer transition"
+											title="Increase quantity"
+											aria-label="Increase quantity"
+										>
+											+
+										</button>
+									</div>
+								}
 								<button
 									type="button"
 									hx-post={ "/lists/items/" + it.ID + "/delete" }
@@ -375,18 +425,20 @@ templ ListsBoard(data ListsData) {
 												+ Re-add All
 											</button>
 										</form>
-										<form method="POST" action={ templ.SafeURL("/lists/trips/" + tr.ID + "/delete") }>
-											<button
-												type="submit"
-												data-confirm-title="Delete Past Trip?"
-												data-confirm="Remove this shopping trip from your history?"
-												data-confirm-btn="Delete"
-												class="w-8 h-8 rounded-xl text-stone-300 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center cursor-pointer"
-												title="Delete trip"
-											>
-												@NavIcon("trash", "w-3.5 h-3.5")
-											</button>
-										</form>
+										if data.CanAdmin {
+											<form method="POST" action={ templ.SafeURL("/lists/trips/" + tr.ID + "/delete") }>
+												<button
+													type="submit"
+													data-confirm-title="Delete Past Trip?"
+													data-confirm="Remove this shopping trip from your history?"
+													data-confirm-btn="Delete"
+													class="w-8 h-8 rounded-xl text-stone-300 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center cursor-pointer"
+													title="Delete trip"
+												>
+													@NavIcon("trash", "w-3.5 h-3.5")
+												</button>
+											</form>
+										}
 									</div>
 								</div>
 
@@ -399,6 +451,7 @@ templ ListsBoard(data ListsData) {
 											class="inline"
 										>
 											<input type="hidden" name="text" value={ ti.Text }/>
+											<input type="hidden" name="quantity" value={ ti.Quantity }/>
 											<input type="hidden" name="category" value={ ti.Category }/>
 											<button
 												type="submit"
@@ -406,6 +459,9 @@ templ ListsBoard(data ListsData) {
 												title="Add back to active list"
 											>
 												<span class="text-sage font-bold">+</span>
+												if ti.Quantity != "" {
+													<span class="text-brand font-bold">{ ti.Quantity }</span>
+												}
 												<span>{ ti.Text }</span>
 												if ti.Category != "" {
 													<span class="text-[10px] text-ink-muted">· { ti.Category }</span>

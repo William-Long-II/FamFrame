@@ -30,7 +30,7 @@ func (s *Server) buildChoresData(r *http.Request) templates.ChoresData {
 
 	mems, _ := s.Members.List(r.Context(), p.HouseholdID)
 	dayChores, _ := s.Chores.ListForDate(r.Context(), p.HouseholdID, date)
-	rewards, _ := s.Chores.ListRewards(r.Context(), p.HouseholdID)
+	rewards, _ := s.Chores.ListRewards(r.Context(), p.HouseholdID, now)
 	redemptions, _ := s.Chores.ListRedemptions(r.Context(), p.HouseholdID, 15)
 
 	byMember := make(map[string][]chores.Chore)
@@ -176,7 +176,12 @@ func (s *Server) handleChoreDelete(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleRewardCreate(w http.ResponseWriter, r *http.Request) {
 	p := auth.FromContext(r.Context())
 	cost, _ := strconv.Atoi(r.FormValue("star_cost"))
-	if err := s.Chores.CreateReward(r.Context(), p.HouseholdID, r.FormValue("title"), r.FormValue("description"), r.FormValue("icon"), cost); err != nil {
+	maxRed, _ := strconv.Atoi(r.FormValue("max_redemptions"))
+	if err := s.Chores.CreateReward(
+		r.Context(), p.HouseholdID,
+		r.FormValue("title"), r.FormValue("description"), r.FormValue("icon"),
+		cost, maxRed, r.FormValue("reset_period"), r.FormValue("limit_scope"),
+	); err != nil {
 		redirectWithFlash(w, r, "/chores?tab=rewards", "", err.Error())
 		return
 	}
@@ -186,7 +191,12 @@ func (s *Server) handleRewardCreate(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleRewardUpdate(w http.ResponseWriter, r *http.Request) {
 	p := auth.FromContext(r.Context())
 	cost, _ := strconv.Atoi(r.FormValue("star_cost"))
-	if err := s.Chores.UpdateReward(r.Context(), p.HouseholdID, r.PathValue("id"), r.FormValue("title"), r.FormValue("description"), r.FormValue("icon"), cost); err != nil {
+	maxRed, _ := strconv.Atoi(r.FormValue("max_redemptions"))
+	if err := s.Chores.UpdateReward(
+		r.Context(), p.HouseholdID, r.PathValue("id"),
+		r.FormValue("title"), r.FormValue("description"), r.FormValue("icon"),
+		cost, maxRed, r.FormValue("reset_period"), r.FormValue("limit_scope"),
+	); err != nil {
 		redirectWithFlash(w, r, "/chores?tab=rewards", "", err.Error())
 		return
 	}
@@ -220,7 +230,8 @@ func (s *Server) handleStarsAdjust(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleRewardRedeem(w http.ResponseWriter, r *http.Request) {
 	p := auth.FromContext(r.Context())
-	if err := s.Chores.RedeemReward(r.Context(), p.HouseholdID, r.PathValue("id"), r.FormValue("member_id")); err != nil {
+	_, loc := s.shellProps(r, "Chores", "chores")
+	if err := s.Chores.RedeemReward(r.Context(), p.HouseholdID, r.PathValue("id"), r.FormValue("member_id"), time.Now().In(loc)); err != nil {
 		redirectWithFlash(w, r, "/chores?tab=rewards", "", err.Error())
 		return
 	}

@@ -25,6 +25,7 @@ type Item struct {
 	ID       string
 	ListID   string
 	Text     string
+	Quantity string
 	Category string
 	Checked  bool
 }
@@ -32,6 +33,7 @@ type Item struct {
 type TripItem struct {
 	ID       string
 	Text     string
+	Quantity string
 	Category string
 }
 
@@ -151,7 +153,7 @@ func (s *Service) DeleteList(ctx context.Context, householdID, listID string) er
 
 func (s *Service) ListItems(ctx context.Context, householdID, listID string) ([]Item, error) {
 	rows, err := s.db.Query(ctx, `
-		SELECT i.id, i.list_id, i.text, i.category, i.checked
+		SELECT i.id, i.list_id, i.text, i.quantity, i.category, i.checked
 		FROM list_items i
 		JOIN lists l ON l.id = i.list_id
 		WHERE i.list_id = $1 AND l.household_id = $2
@@ -165,7 +167,7 @@ func (s *Service) ListItems(ctx context.Context, householdID, listID string) ([]
 	var items []Item
 	for rows.Next() {
 		var it Item
-		if err := rows.Scan(&it.ID, &it.ListID, &it.Text, &it.Category, &it.Checked); err != nil {
+		if err := rows.Scan(&it.ID, &it.ListID, &it.Text, &it.Quantity, &it.Category, &it.Checked); err != nil {
 			return nil, err
 		}
 		items = append(items, it)
@@ -173,19 +175,40 @@ func (s *Service) ListItems(ctx context.Context, householdID, listID string) ([]
 	return items, rows.Err()
 }
 
-func (s *Service) AddItem(ctx context.Context, householdID, listID, text, category string) error {
+func (s *Service) AddItem(ctx context.Context, householdID, listID, text, quantity, category string) error {
 	text = strings.TrimSpace(text)
+	quantity = strings.TrimSpace(quantity)
+	category = strings.TrimSpace(category)
 	if text == "" {
 		return errors.New("item text is required")
+	}
+	if quantity == "" {
+		if parsedQty, parsedName := ParseIngredientLine(text); parsedQty != "" {
+			quantity = parsedQty
+			text = parsedName
+		}
 	}
 	var ok bool
 	if err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM lists WHERE id = $1 AND household_id = $2)`, listID, householdID).Scan(&ok); err != nil || !ok {
 		return errors.New("list not found")
 	}
-	_, err := s.db.Exec(ctx, `
-		INSERT INTO list_items (list_id, text, category)
-		VALUES ($1, $2, $3)
-	`, listID, text, strings.TrimSpace(category))
+
+	// If an identical unchecked item already exists, combine quantities cleanly instead of duplicating.
+	var existingID, existingQty string
+	err := s.db.QueryRow(ctx, `
+		SELECT id, quantity FROM list_items
+		WHERE list_id = $1 AND checked = false AND LOWER(TRIM(text)) = LOWER($2)
+		LIMIT 1
+	`, listID, text).Scan(&existingID, &existingQty)
+	if err == nil {
+		merged := CombineQuantities(existingQty, quantity)
+		_, err = s.db.Exec(ctx, `UPDATE list_items SET quantity = $1 WHERE id = $2`, merged, existingID)
+	} else {
+		_, err = s.db.Exec(ctx, `
+			INSERT INTO list_items (list_id, text, quantity, category)
+			VALUES ($1, $2, $3, $4)
+		`, listID, text, quantity, category)
+	}
 	if err == nil && s.broker != nil {
 		s.broker.Publish(householdID, "lists", "refresh")
 	}
@@ -193,8 +216,9 @@ func (s *Service) AddItem(ctx context.Context, householdID, listID, text, catego
 }
 
 // QuickAddIfMissing adds an item to the active list unless an identical unchecked item is already present.
-func (s *Service) QuickAddIfMissing(ctx context.Context, householdID, listID, text, category string) error {
+func (s *Service) QuickAddIfMissing(ctx context.Context, householdID, listID, text, quantity, category string) error {
 	text = strings.TrimSpace(text)
+	quantity = strings.TrimSpace(quantity)
 	if text == "" {
 		return nil
 	}
@@ -213,13 +237,33 @@ func (s *Service) QuickAddIfMissing(ctx context.Context, householdID, listID, te
 		return nil
 	}
 	_, err := s.db.Exec(ctx, `
-		INSERT INTO list_items (list_id, text, category)
-		VALUES ($1, $2, $3)
-	`, listID, text, strings.TrimSpace(category))
+		INSERT INTO list_items (list_id, text, quantity, category)
+		VALUES ($1, $2, $3, $4)
+	`, listID, text, quantity, strings.TrimSpace(category))
 	if err == nil && s.broker != nil {
 		s.broker.Publish(householdID, "lists", "refresh")
 	}
 	return err
+}
+
+// StepItemQuantity increments (+1) or decrements (-1) an item's quantity.
+func (s *Service) StepItemQuantity(ctx context.Context, householdID, itemID string, delta int) (string, error) {
+	var listID, curQty string
+	err := s.db.QueryRow(ctx, `
+		SELECT i.list_id, i.quantity
+		FROM list_items i
+		JOIN lists l ON l.id = i.list_id
+		WHERE i.id = $1 AND l.household_id = $2
+	`, itemID, householdID).Scan(&listID, &curQty)
+	if err != nil {
+		return "", err
+	}
+	nextQty := StepQuantity(curQty, delta)
+	_, err = s.db.Exec(ctx, `UPDATE list_items SET quantity = $1 WHERE id = $2`, nextQty, itemID)
+	if err == nil && s.broker != nil {
+		s.broker.Publish(householdID, "lists", "refresh")
+	}
+	return listID, err
 }
 
 func (s *Service) ToggleItem(ctx context.Context, householdID, itemID string) (string, error) {
@@ -282,9 +326,9 @@ func (s *Service) CompleteTrip(ctx context.Context, householdID, listID, label s
 		label = listName + " Trip"
 	}
 
-	selectQuery := `SELECT id, text, category FROM list_items WHERE list_id = $1 AND checked = true ORDER BY category ASC, created_at ASC`
+	selectQuery := `SELECT id, text, quantity, category FROM list_items WHERE list_id = $1 AND checked = true ORDER BY category ASC, created_at ASC`
 	if clearAll {
-		selectQuery = `SELECT id, text, category FROM list_items WHERE list_id = $1 ORDER BY category ASC, created_at ASC`
+		selectQuery = `SELECT id, text, quantity, category FROM list_items WHERE list_id = $1 ORDER BY category ASC, created_at ASC`
 	}
 
 	rows, err := tx.Query(ctx, selectQuery, listID)
@@ -292,12 +336,12 @@ func (s *Service) CompleteTrip(ctx context.Context, householdID, listID, label s
 		return nil, err
 	}
 	type rowItem struct {
-		id, text, category string
+		id, text, quantity, category string
 	}
 	var toArchive []rowItem
 	for rows.Next() {
 		var r rowItem
-		if err := rows.Scan(&r.id, &r.text, &r.category); err != nil {
+		if err := rows.Scan(&r.id, &r.text, &r.quantity, &r.category); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -325,9 +369,9 @@ func (s *Service) CompleteTrip(ctx context.Context, householdID, listID, label s
 	for _, it := range toArchive {
 		ids = append(ids, it.id)
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO shopping_trip_items (trip_id, text, category)
-			VALUES ($1, $2, $3)
-		`, trip.ID, it.text, it.category); err != nil {
+			INSERT INTO shopping_trip_items (trip_id, text, quantity, category)
+			VALUES ($1, $2, $3, $4)
+		`, trip.ID, it.text, it.quantity, it.category); err != nil {
 			return nil, err
 		}
 	}
@@ -380,7 +424,7 @@ func (s *Service) ListTrips(ctx context.Context, householdID, listID string, lim
 	}
 
 	itemRows, err := s.db.Query(ctx, `
-		SELECT id, trip_id, text, category
+		SELECT id, trip_id, text, quantity, category
 		FROM shopping_trip_items
 		WHERE trip_id = ANY($1)
 		ORDER BY category ASC, text ASC
@@ -393,7 +437,7 @@ func (s *Service) ListTrips(ctx context.Context, householdID, listID string, lim
 	for itemRows.Next() {
 		var ti TripItem
 		var tid string
-		if err := itemRows.Scan(&ti.ID, &tid, &ti.Text, &ti.Category); err != nil {
+		if err := itemRows.Scan(&ti.ID, &tid, &ti.Text, &ti.Quantity, &ti.Category); err != nil {
 			return trips, err
 		}
 		if idx, ok := indexByID[tid]; ok {
@@ -410,15 +454,15 @@ func (s *Service) ReaddWholeTrip(ctx context.Context, householdID, tripID string
 		return "", 0, errors.New("trip not found")
 	}
 
-	rows, err := s.db.Query(ctx, `SELECT text, category FROM shopping_trip_items WHERE trip_id = $1`, tripID)
+	rows, err := s.db.Query(ctx, `SELECT text, quantity, category FROM shopping_trip_items WHERE trip_id = $1`, tripID)
 	if err != nil {
 		return listID, 0, err
 	}
-	type pair struct{ text, cat string }
+	type pair struct{ text, qty, cat string }
 	var items []pair
 	for rows.Next() {
 		var p pair
-		if err := rows.Scan(&p.text, &p.cat); err == nil {
+		if err := rows.Scan(&p.text, &p.qty, &p.cat); err == nil {
 			items = append(items, p)
 		}
 	}
@@ -436,7 +480,7 @@ func (s *Service) ReaddWholeTrip(ctx context.Context, householdID, tripID string
 		if exists {
 			continue
 		}
-		if _, err := s.db.Exec(ctx, `INSERT INTO list_items (list_id, text, category) VALUES ($1, $2, $3)`, listID, it.text, it.cat); err == nil {
+		if _, err := s.db.Exec(ctx, `INSERT INTO list_items (list_id, text, quantity, category) VALUES ($1, $2, $3, $4)`, listID, it.text, it.qty, it.cat); err == nil {
 			added++
 		}
 	}

@@ -3,6 +3,7 @@ package handlers
 import (
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -42,6 +43,7 @@ func (s *Server) handleMeals(w http.ResponseWriter, r *http.Request) {
 		Days:      days,
 		Grid:      grid,
 		Recipes:   recipes,
+		CanAdmin:  p.CanAdmin(),
 	}
 
 	if r.URL.Query().Get("partial") == "1" {
@@ -170,6 +172,7 @@ func (s *Server) buildListsData(r *http.Request, activeListID string) templates.
 		Trips:      trips,
 		Staples:    staples,
 		Loc:        loc,
+		CanAdmin:   p.CanAdmin(),
 	}
 }
 
@@ -215,7 +218,7 @@ func (s *Server) handleListDelete(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleListItemAdd(w http.ResponseWriter, r *http.Request) {
 	p := auth.FromContext(r.Context())
 	listID := r.PathValue("id")
-	_ = s.Lists.AddItem(r.Context(), p.HouseholdID, listID, r.FormValue("text"), r.FormValue("category"))
+	_ = s.Lists.AddItem(r.Context(), p.HouseholdID, listID, r.FormValue("text"), r.FormValue("quantity"), r.FormValue("category"))
 	if r.Header.Get("HX-Request") == "true" {
 		s.render(w, r, templates.ListsBoard(s.buildListsData(r, listID)))
 		return
@@ -226,7 +229,7 @@ func (s *Server) handleListItemAdd(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleListQuickAdd(w http.ResponseWriter, r *http.Request) {
 	p := auth.FromContext(r.Context())
 	listID := r.PathValue("id")
-	_ = s.Lists.QuickAddIfMissing(r.Context(), p.HouseholdID, listID, r.FormValue("text"), r.FormValue("category"))
+	_ = s.Lists.QuickAddIfMissing(r.Context(), p.HouseholdID, listID, r.FormValue("text"), r.FormValue("quantity"), r.FormValue("category"))
 	if r.Header.Get("HX-Request") == "true" {
 		s.render(w, r, templates.ListsBoard(s.buildListsData(r, listID)))
 		return
@@ -237,6 +240,20 @@ func (s *Server) handleListQuickAdd(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleListItemToggle(w http.ResponseWriter, r *http.Request) {
 	p := auth.FromContext(r.Context())
 	listID, _ := s.Lists.ToggleItem(r.Context(), p.HouseholdID, r.PathValue("id"))
+	if r.Header.Get("HX-Request") == "true" {
+		s.render(w, r, templates.ListsBoard(s.buildListsData(r, listID)))
+		return
+	}
+	http.Redirect(w, r, "/lists?list="+listID, http.StatusSeeOther)
+}
+
+func (s *Server) handleListItemQty(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	delta, _ := strconv.Atoi(r.URL.Query().Get("delta"))
+	if delta == 0 {
+		delta = 1
+	}
+	listID, _ := s.Lists.StepItemQuantity(r.Context(), p.HouseholdID, r.PathValue("id"), delta)
 	if r.Header.Get("HX-Request") == "true" {
 		s.render(w, r, templates.ListsBoard(s.buildListsData(r, listID)))
 		return
