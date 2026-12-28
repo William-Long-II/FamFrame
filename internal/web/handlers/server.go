@@ -15,6 +15,7 @@ import (
 	"famframe/internal/location"
 	"famframe/internal/meals"
 	"famframe/internal/members"
+	"famframe/internal/notes"
 	"famframe/internal/photos"
 	"famframe/internal/sse"
 	"famframe/internal/version"
@@ -34,6 +35,7 @@ type Server struct {
 	Meals    *meals.Service
 	Lists    *lists.Service
 	Location *location.Service
+	Notes    *notes.Service
 	Photos   *photos.Service
 	Weather  *weather.Client
 	Updates  *version.Checker
@@ -76,9 +78,10 @@ func (s *Server) Routes() http.Handler {
 
 	// Authenticated routes
 	authed := http.NewServeMux()
-	authed.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/calendar", http.StatusSeeOther)
-	})
+	authed.HandleFunc("GET /{$}", s.handleHomeRedirect)
+	authed.HandleFunc("GET /today", s.handleToday)
+	authed.HandleFunc("POST /notes", s.handleNoteCreate)
+	authed.HandleFunc("POST /notes/{id}/delete", s.handleNoteDelete)
 	authed.HandleFunc("GET /pin", s.handlePinForm)
 	authed.HandleFunc("POST /pin", s.handlePinSubmit)
 	authed.HandleFunc("GET /events", s.handleSSE)
@@ -160,7 +163,10 @@ func (s *Server) Routes() http.Handler {
 	authed.HandleFunc("GET /settings/kiosk/qr/{code}", s.requireAdmin(s.handleKioskQR))
 	authed.HandleFunc("POST /settings/kiosk/{id}/revoke", s.requireAdmin(s.handleRevokeKiosk))
 	authed.HandleFunc("POST /settings/users", s.requireAdmin(s.handleUserCreate))
+	authed.HandleFunc("POST /settings/users/{id}/reset-password", s.requireAdmin(s.handleUserResetPassword))
 	authed.HandleFunc("POST /settings/users/{id}/delete", s.requireAdmin(s.handleUserDelete))
+	authed.HandleFunc("POST /settings/oauth", s.requireAdmin(s.handleSaveOAuthCredentials))
+	authed.HandleFunc("GET /settings/export", s.requireAdmin(s.handleExportBackup))
 	authed.HandleFunc("POST /settings/check-updates", s.requireAdmin(s.handleCheckUpdates))
 
 	// Calendar Sync Connections

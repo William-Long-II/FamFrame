@@ -1,0 +1,447 @@
+package templates
+
+import (
+	"famframe/internal/calendar"
+	"famframe/internal/lists"
+	"famframe/internal/location"
+	"famframe/internal/meals"
+	"famframe/internal/notes"
+	"fmt"
+	"time"
+)
+
+type TodayData struct {
+	Shell          ShellProps
+	Greeting       string
+	Now            time.Time
+	DateKey        string
+	Loc            *time.Location
+	TodayEvents    []calendar.Event
+	TomorrowEvents []calendar.Event
+	ChoreColumns   []MemberChoreColumn
+	TodayMeals     map[string]meals.MealPlan
+	GroceryList    *lists.List
+	GroceryItems   []lists.Item
+	LocatedMembers []location.MemberLocation
+	Countdowns     []notes.Note
+	StickyNotes    []notes.Note
+	CanAdmin       bool
+}
+
+func countdownBadgeText(n notes.Note, now time.Time) string {
+	if n.TargetDate == nil {
+		return ""
+	}
+	days := notes.DaysUntil(*n.TargetDate, now)
+	switch {
+	case days == 0:
+		return "Today!"
+	case days == 1:
+		return "Tomorrow!"
+	case days > 1:
+		return fmt.Sprintf("%d days", days)
+	case days == -1:
+		return "Yesterday"
+	default:
+		return fmt.Sprintf("%d days ago", -days)
+	}
+}
+
+func formatTodayEventTime(ev calendar.Event, loc *time.Location, clock24h bool) string {
+	if ev.AllDay {
+		return "All day"
+	}
+	st := ev.StartAt.In(loc)
+	if clock24h {
+		return st.Format("15:04")
+	}
+	return shortTime(st)
+}
+
+func todayGroceryPreview(items []lists.Item) []lists.Item {
+	if len(items) <= 6 {
+		return items
+	}
+	return items[:6]
+}
+
+templ TodayPage(data TodayData) {
+	@AppShell(data.Shell) {
+		<div
+			id="today-board"
+			hx-get="/today?partial=1"
+			hx-trigger="ff:calendar from:body, ff:chores from:body, ff:meals from:body, ff:lists from:body, ff:location from:body, ff:bus from:body, ff:notes from:body"
+			hx-swap="outerHTML"
+		>
+			@TodayBoard(data)
+		</div>
+	}
+}
+
+templ TodayBoard(data TodayData) {
+	<div
+		id="today-board"
+		hx-get="/today?partial=1"
+		hx-trigger="ff:calendar from:body, ff:chores from:body, ff:meals from:body, ff:lists from:body, ff:location from:body, ff:bus from:body, ff:notes from:body"
+		hx-swap="outerHTML"
+		class="space-y-4"
+		x-data="{ showNoteModal: false, noteKind: 'note' }"
+		@keydown.escape.window="showNoteModal = false"
+	>
+		<!-- Hero Greeting & Countdowns Strip -->
+		<div class="bg-surface rounded-3xl border border-stone-200/75 p-4 sm:p-5 card-soft flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+			<div class="space-y-1 min-w-0">
+				<h1 class="text-xl sm:text-2xl font-extrabold tracking-tight text-ink">
+					{ data.Greeting }, { data.Shell.Household.Name }
+				</h1>
+				<p class="text-xs sm:text-sm font-medium text-ink-muted">
+					{ data.Now.Format("Monday, January 2, 2006") }
+					if len(data.TodayEvents) == 1 {
+						<span> · 1 event on the schedule today</span>
+					} else if len(data.TodayEvents) > 1 {
+						<span> · { formatInt(len(data.TodayEvents)) } events on the schedule today</span>
+					} else {
+						<span> · Open schedule today</span>
+					}
+				</p>
+			</div>
+
+			<div class="flex items-center gap-2 flex-wrap">
+				for _, cd := range data.Countdowns {
+					<div class="inline-flex items-center gap-2 pl-3 pr-2 py-1.5 rounded-2xl bg-brand/10 border border-brand/25 text-xs sm:text-sm font-bold text-ink">
+						<span class="text-base leading-none">{ cd.Icon }</span>
+						<span class="text-brand">{ countdownBadgeText(cd, data.Now) }</span>
+						<span class="font-semibold text-ink">{ cd.Title }</span>
+						<form method="POST" action={ templ.SafeURL("/notes/" + cd.ID + "/delete") } class="inline">
+							<button type="submit" class="w-5 h-5 rounded-lg text-ink-muted hover:text-rose-600 flex items-center justify-center cursor-pointer text-[11px]" title="Remove countdown">✕</button>
+						</form>
+					</div>
+				}
+				<button
+					type="button"
+					@click="noteKind = 'note'; showNoteModal = true"
+					class="inline-flex items-center gap-1.5 px-3.5 h-10 rounded-2xl bg-cream hover:bg-cream-dark text-ink font-semibold text-xs sm:text-sm cursor-pointer whitespace-nowrap transition"
+				>
+					<span>📌</span>
+					<span>Add Note / Countdown</span>
+				</button>
+				<button
+					type="button"
+					hx-get={ "/calendar/events/new?date=" + data.DateKey }
+					hx-target="#modal-root"
+					hx-swap="innerHTML"
+					class="inline-flex items-center gap-1.5 px-4 h-10 rounded-2xl bg-brand hover:bg-brand-dark text-white font-semibold text-xs sm:text-sm shadow-xs cursor-pointer whitespace-nowrap transition"
+				>
+					@NavIcon("plus", "w-4 h-4")
+					<span>Event</span>
+				</button>
+			</div>
+		</div>
+
+		<!-- Main 3-Column Kitchen Wall Grid -->
+		<div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+			<!-- Column 1 (5 cols): Today's Schedule + Tomorrow Preview -->
+			<div class="lg:col-span-5 space-y-4">
+				<section class="bg-surface rounded-3xl border border-stone-200/75 p-5 card-soft space-y-3.5">
+					<div class="flex items-center justify-between gap-2">
+						<h2 class="text-base sm:text-lg font-bold text-ink flex items-center gap-2">
+							@NavIcon("calendar", "w-5 h-5 text-brand")
+							<span>Today&apos;s Schedule</span>
+						</h2>
+						<a href="/calendar" class="text-xs font-bold text-brand hover:underline">Full Calendar →</a>
+					</div>
+
+					if len(data.TodayEvents) == 0 {
+						<div class="p-6 rounded-2xl bg-cream/65 border border-stone-200/60 text-center space-y-1.5">
+							<div class="text-2xl">☀️</div>
+							<div class="font-bold text-sm text-ink">Nothing scheduled today</div>
+							<p class="text-xs text-ink-muted">Tap <strong>+ Event</strong> above or connect Google/Outlook in Settings.</p>
+						</div>
+					} else {
+						<div class="space-y-2.5">
+							for _, ev := range data.TodayEvents {
+								<button
+									type="button"
+									hx-get={ "/calendar/events/" + ev.ID }
+									hx-target="#modal-root"
+									hx-swap="innerHTML"
+									class="w-full text-left p-3.5 rounded-2xl bg-cream/70 hover:bg-cream-dark border border-stone-200/60 flex items-start gap-3 transition cursor-pointer"
+									style={ "border-left: 4px solid " + ev.Color }
+								>
+									<div class="w-16 shrink-0 pt-0.5">
+										<div class="text-xs font-bold text-ink tabular-nums">
+											{ formatTodayEventTime(ev, data.Loc, data.Shell.Household != nil && data.Shell.Household.Clock24h) }
+										</div>
+									</div>
+									<div class="min-w-0 flex-1">
+										<div class="font-bold text-sm text-ink leading-snug">{ ev.Title }</div>
+										if ev.Location != "" {
+											<div class="text-xs text-ink-muted mt-0.5 truncate">📍 { ev.Location }</div>
+										}
+									</div>
+									if ev.MemberName != "" {
+										<span class="shrink-0 px-2 py-0.5 rounded-lg bg-surface border border-stone-200/70 text-[11px] font-semibold text-ink-muted">
+											{ ev.MemberEmoji } { ev.MemberName }
+										</span>
+									}
+								</button>
+							}
+						</div>
+					}
+
+					if len(data.TomorrowEvents) > 0 {
+						<div class="pt-3 border-t border-stone-100 space-y-2">
+							<div class="text-[11px] font-bold uppercase tracking-wider text-ink-muted">Coming Up Tomorrow</div>
+							<div class="space-y-1.5">
+								for _, ev := range data.TomorrowEvents {
+									<div class="flex items-center justify-between gap-2 text-xs py-1">
+										<div class="flex items-center gap-2 min-w-0">
+											<span class="w-2 h-2 rounded-full shrink-0" style={ "background-color:" + ev.Color }></span>
+											<span class="font-semibold text-ink truncate">{ ev.Title }</span>
+										</div>
+										<span class="text-ink-muted font-medium shrink-0 tabular-nums">
+											{ formatTodayEventTime(ev, data.Loc, data.Shell.Household != nil && data.Shell.Household.Clock24h) }
+										</span>
+									</div>
+								}
+							</div>
+						</div>
+					}
+				</section>
+			</div>
+
+			<!-- Column 2 (4 cols): Tonight's Menu + Daily Chores Progress -->
+			<div class="lg:col-span-4 space-y-4">
+				<!-- Today's Menu Card -->
+				<section class="bg-surface rounded-3xl border border-stone-200/75 p-5 card-soft space-y-3.5">
+					<div class="flex items-center justify-between gap-2">
+						<h2 class="text-base sm:text-lg font-bold text-ink flex items-center gap-2">
+							@NavIcon("meals", "w-5 h-5 text-sage")
+							<span>Today&apos;s Menu</span>
+						</h2>
+						<a href="/meals" class="text-xs font-bold text-brand hover:underline">Meal Plan →</a>
+					</div>
+
+					if dinner, ok := data.TodayMeals["dinner"]; ok {
+						<div class="p-4 rounded-2xl bg-sage/10 border border-sage/25 space-y-1">
+							<div class="text-[10px] font-bold uppercase tracking-wider text-sage">Tonight&apos;s Dinner</div>
+							<div class="text-lg font-extrabold text-ink leading-snug">{ dinner.Title }</div>
+							if dinner.Notes != "" {
+								<div class="text-xs text-ink-muted">{ dinner.Notes }</div>
+							}
+						</div>
+					} else {
+						<a href="/meals" class="block p-3.5 rounded-2xl border border-dashed border-stone-200 hover:border-brand/60 hover:bg-cream/60 transition">
+							<div class="text-[10px] font-bold uppercase tracking-wider text-ink-muted">Tonight&apos;s Dinner</div>
+							<div class="text-sm font-semibold text-ink-muted mt-0.5">+ Plan tonight&apos;s dinner</div>
+						</a>
+					}
+
+					<div class="grid grid-cols-3 gap-2">
+						for _, slot := range []struct{ key, label string }{
+							{"breakfast", "Breakfast"},
+							{"lunch", "Lunch"},
+							{"snack", "Snack"},
+						} {
+							<div class="p-2.5 rounded-2xl bg-cream/70 border border-stone-200/60 min-w-0">
+								<div class="text-[10px] font-bold uppercase tracking-wider text-ink-muted">{ slot.label }</div>
+								if mp, ok := data.TodayMeals[slot.key]; ok {
+									<div class="text-xs font-bold text-ink mt-0.5 truncate" title={ mp.Title }>{ mp.Title }</div>
+								} else {
+									<div class="text-xs text-stone-400 mt-0.5">—</div>
+								}
+							</div>
+						}
+					</div>
+				</section>
+
+				<!-- Family Chores Progress Card -->
+				<section class="bg-surface rounded-3xl border border-stone-200/75 p-5 card-soft space-y-3.5">
+					<div class="flex items-center justify-between gap-2">
+						<h2 class="text-base sm:text-lg font-bold text-ink flex items-center gap-2">
+							@NavIcon("chores", "w-5 h-5 text-gold")
+							<span>Chores Today</span>
+						</h2>
+						<a href="/chores" class="text-xs font-bold text-brand hover:underline">Open Board →</a>
+					</div>
+
+					<div class="space-y-3">
+						for _, col := range data.ChoreColumns {
+							<a href="/chores" class="block p-3 rounded-2xl bg-cream/65 hover:bg-cream-dark border border-stone-200/60 space-y-2 transition">
+								<div class="flex items-center justify-between gap-2">
+									<div class="flex items-center gap-2 min-w-0">
+										<span class="text-xl leading-none">{ col.Member.AvatarEmoji }</span>
+										<span class="font-bold text-sm text-ink truncate">{ col.Member.Name }</span>
+										if len(col.Chores) > 0 && col.DoneCount == len(col.Chores) {
+											<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">Done!</span>
+										}
+									</div>
+									<div class="flex items-center gap-2 shrink-0">
+										<span class="text-xs font-semibold text-ink-muted">{ formatInt(col.DoneCount) }/{ formatInt(len(col.Chores)) }</span>
+										<span class="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-900 text-xs font-bold">{ rewardIcon(data.Shell) } { formatInt(col.Member.StarBalance) }</span>
+									</div>
+								</div>
+								if len(col.Chores) > 0 {
+									<div class="w-full h-1.5 rounded-full bg-surface overflow-hidden">
+										<div class="h-full rounded-full transition-all" style={ "width:" + progressPct(col.DoneCount, len(col.Chores)) + ";background-color:" + col.Member.Color }></div>
+									</div>
+								}
+							</a>
+						}
+					</div>
+				</section>
+			</div>
+
+			<!-- Column 3 (3 cols): Fridge Notes + Whereabouts + Grocery Snapshot -->
+			<div class="lg:col-span-3 space-y-4">
+				<!-- Pinned Fridge Notes -->
+				<section class="bg-surface rounded-3xl border border-stone-200/75 p-5 card-soft space-y-3">
+					<div class="flex items-center justify-between gap-2">
+						<h2 class="text-base font-bold text-ink flex items-center gap-2">
+							<span>📌</span>
+							<span>Fridge Notes</span>
+						</h2>
+						<button type="button" @click="noteKind = 'note'; showNoteModal = true" class="text-xs font-bold text-brand hover:underline cursor-pointer">+ Pin</button>
+					</div>
+
+					if len(data.StickyNotes) == 0 {
+						<div class="p-3.5 rounded-2xl bg-cream/65 border border-stone-200/60 text-xs text-ink-muted leading-relaxed">
+							Pin quick reminders like early school dismissal, guest Wi-Fi, or weekend plans.
+						</div>
+					} else {
+						<div class="space-y-2.5">
+							for _, n := range data.StickyNotes {
+								<div class="p-3 rounded-2xl bg-amber-50/85 border border-amber-200/70 space-y-1 relative" style={ "border-left: 4px solid " + n.Color }>
+									<div class="flex items-start justify-between gap-2">
+										<div class="font-bold text-xs sm:text-sm text-ink flex items-center gap-1.5">
+											<span>{ n.Icon }</span>
+											<span>{ n.Title }</span>
+										</div>
+										<form method="POST" action={ templ.SafeURL("/notes/" + n.ID + "/delete") }>
+											<button type="submit" class="w-5 h-5 rounded-lg text-ink-muted hover:text-rose-600 flex items-center justify-center cursor-pointer text-[11px]" title="Unpin note">✕</button>
+										</form>
+									</div>
+									if n.Body != "" {
+										<p class="text-xs text-ink-muted leading-relaxed whitespace-pre-line">{ n.Body }</p>
+									}
+								</div>
+							}
+						</div>
+					}
+				</section>
+
+				<!-- Family Whereabouts Snapshot -->
+				if len(data.LocatedMembers) > 0 {
+					<section class="bg-surface rounded-3xl border border-stone-200/75 p-5 card-soft space-y-2.5">
+						<div class="flex items-center justify-between gap-2">
+							<h2 class="text-base font-bold text-ink flex items-center gap-2">
+								@NavIcon("map", "w-4 h-4 text-sage")
+								<span>Family Map</span>
+							</h2>
+							<a href="/map" class="text-xs font-bold text-brand hover:underline">Map →</a>
+						</div>
+						<div class="space-y-2">
+							for _, ml := range data.LocatedMembers {
+								<div class="flex items-center justify-between gap-2 text-xs p-2.5 rounded-xl bg-cream/65 border border-stone-200/60">
+									<div class="flex items-center gap-2 min-w-0">
+										<span class="text-base">{ ml.MemberEmoji }</span>
+										<span class="font-bold text-ink truncate">{ ml.MemberName }</span>
+									</div>
+									<span class="font-semibold text-sage truncate">
+										if ml.PlaceName != "" {
+											{ ml.PlaceIcon } { ml.PlaceName }
+										} else {
+											📍 Moving
+										}
+									</span>
+								</div>
+							}
+						</div>
+					</section>
+				}
+
+				<!-- Grocery Snapshot -->
+				if data.GroceryList != nil {
+					<section class="bg-surface rounded-3xl border border-stone-200/75 p-5 card-soft space-y-3">
+						<div class="flex items-center justify-between gap-2">
+							<h2 class="text-base font-bold text-ink flex items-center gap-1.5 truncate">
+								<span>{ data.GroceryList.Icon }</span>
+								<span class="truncate">{ data.GroceryList.Name }</span>
+							</h2>
+							<a href={ templ.SafeURL("/lists?list=" + data.GroceryList.ID) } class="text-xs font-bold text-brand hover:underline shrink-0">Lists →</a>
+						</div>
+						if len(data.GroceryItems) == 0 {
+							<div class="text-xs text-ink-muted">All stocked up — nothing on the list!</div>
+						} else {
+							<div class="space-y-1.5">
+								for _, it := range todayGroceryPreview(data.GroceryItems) {
+									<div class="flex items-center justify-between gap-2 text-xs py-1 border-b border-stone-100 last:border-0">
+										<span class="font-semibold text-ink truncate">{ it.Text }</span>
+										if it.Quantity != "" {
+											<span class="shrink-0 px-2 py-0.5 rounded-lg bg-cream text-brand font-bold">{ it.Quantity }</span>
+										}
+									</div>
+								}
+								if len(data.GroceryItems) > 6 {
+									<a href={ templ.SafeURL("/lists?list=" + data.GroceryList.ID) } class="block text-xs font-bold text-ink-muted hover:text-brand pt-1">
+										+ { formatInt(len(data.GroceryItems) - 6) } more items →
+									</a>
+								}
+							</div>
+						}
+					</section>
+				}
+			</div>
+		</div>
+
+		<!-- Add Fridge Note / Countdown Modal -->
+		<div
+			x-show="showNoteModal"
+			x-cloak
+			class="fixed inset-0 z-40 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+			@click.self="showNoteModal = false"
+		>
+			<div class="bg-surface rounded-3xl shadow-2xl border border-stone-200/80 w-full max-w-md p-6 space-y-4">
+				<div class="flex items-center justify-between">
+					<h3 class="text-lg font-bold text-ink">Pin to Kitchen Board</h3>
+					<button type="button" @click="showNoteModal = false" class="w-9 h-9 rounded-xl bg-cream hover:bg-cream-dark font-bold text-ink-muted cursor-pointer">✕</button>
+				</div>
+				<form method="POST" action="/notes" class="space-y-4">
+					<input type="hidden" name="kind" :value="noteKind"/>
+					<div class="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-cream">
+						<button type="button" @click="noteKind = 'note'" :class="noteKind === 'note' ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted'" class="py-2 rounded-xl text-sm font-bold cursor-pointer transition">📌 Fridge Note</button>
+						<button type="button" @click="noteKind = 'countdown'" :class="noteKind === 'countdown' ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted'" class="py-2 rounded-xl text-sm font-bold cursor-pointer transition">🎉 Countdown</button>
+					</div>
+					<div class="grid grid-cols-4 gap-3 items-end">
+						<div class="col-span-3">
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Title</label>
+							<input name="title" required :placeholder="noteKind === 'countdown' ? 'Disney Trip, Maya Birthday...' : 'Early Dismissal Friday, Guest Wi-Fi...'" class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+						</div>
+						<div>
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Icon</label>
+							@EmojiPicker("icon", "📌", []string{"📌", "🎉", "🎂", "✈️", "🎢", "🏫", "⚽", "❤️", "🔔", "🏖️", "🎄", "📝"})
+						</div>
+					</div>
+					<div x-show="noteKind === 'countdown'" x-cloak>
+						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Target Date</label>
+						<input name="target_date" type="date" :required="noteKind === 'countdown'" class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+					</div>
+					<div x-show="noteKind === 'note'">
+						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Details (Optional)</label>
+						<textarea name="body" rows="3" placeholder="Pickup at 1:30 PM from north gate..." class="w-full px-3.5 py-2.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm leading-relaxed"></textarea>
+					</div>
+					<div class="flex items-center justify-between pt-1">
+						<div class="flex items-center gap-2">
+							<span class="text-xs font-semibold text-ink-muted">Color</span>
+							<input name="color" type="color" value="#F59E0B" class="w-10 h-9 rounded-xl border border-stone-200 bg-cream/60 p-0.5 cursor-pointer"/>
+						</div>
+						<div class="flex items-center gap-2">
+							<button type="button" @click="showNoteModal = false" class="px-4 py-2.5 rounded-2xl bg-cream hover:bg-cream-dark text-ink-muted font-semibold text-sm cursor-pointer">Cancel</button>
+							<button type="submit" class="px-6 py-2.5 rounded-2xl bg-brand hover:bg-brand-dark text-white font-semibold text-sm cursor-pointer">Pin It</button>
+						</div>
+					</div>
+				</form>
+			</div>
+		</div>
+	</div>
+}

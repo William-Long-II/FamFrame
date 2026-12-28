@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -136,6 +137,8 @@ func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, pairing 
 		upd = version.UpdateInfo{Current: version.Version, ReleaseURL: version.RepoURL + "/releases"}
 	}
 
+	oauthStatus := s.Calendar.OAuthStatus(r.Context(), p.HouseholdID)
+
 	s.render(w, r, templates.SettingsPage(templates.SettingsData{
 		Shell:             shell,
 		Members:           mems,
@@ -143,10 +146,11 @@ func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, pairing 
 		KioskDevices:      kiosks,
 		Users:             users,
 		UpdateInfo:        upd,
+		OAuth:             oauthStatus,
 		NewPairingCode:    pairing,
 		PairingURL:        pairingURL,
-		GoogleConfigured:  s.Cfg.GoogleOAuthConfigured(),
-		OutlookConfigured: s.Cfg.MicrosoftOAuthConfigured(),
+		GoogleConfigured:  oauthStatus.GoogleConfigured,
+		OutlookConfigured: oauthStatus.OutlookConfigured,
 		BaseURL:           s.Cfg.BaseURL,
 	}))
 }
@@ -188,6 +192,9 @@ func (s *Server) handleUpdateHousehold(w http.ResponseWriter, r *http.Request) {
 	}
 	if v := strings.TrimSpace(r.FormValue("reward_icon")); v != "" {
 		cur.RewardIcon = v
+	}
+	if v := strings.TrimSpace(r.FormValue("default_view")); v == "today" || v == "calendar" {
+		cur.DefaultView = v
 	}
 
 	newCity := strings.TrimSpace(r.FormValue("weather_city"))
@@ -316,6 +323,74 @@ func (s *Server) handleUserDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	redirectWithFlash(w, r, "/settings", "Login account removed.", "")
+}
+
+func (s *Server) handleUserResetPassword(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	if err := s.Auth.ResetUserPassword(r.Context(), p.HouseholdID, r.PathValue("id"), r.FormValue("password")); err != nil {
+		redirectWithFlash(w, r, "/settings", "", err.Error())
+		return
+	}
+	redirectWithFlash(w, r, "/settings", "Password updated! That account will need to sign in with the new password.", "")
+}
+
+func (s *Server) handleSaveOAuthCredentials(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	provider := strings.TrimSpace(r.FormValue("provider"))
+	if err := s.Calendar.SaveOAuthCredentials(
+		r.Context(), p.HouseholdID, provider,
+		r.FormValue("client_id"), r.FormValue("client_secret"), r.FormValue("tenant_id"),
+	); err != nil {
+		redirectWithFlash(w, r, "/settings", "", err.Error())
+		return
+	}
+	label := "Google"
+	if provider == "outlook" {
+		label = "Microsoft Outlook"
+	}
+	redirectWithFlash(w, r, "/settings", label+" two-way sync credentials saved! You can now click Connect.", "")
+}
+
+func (s *Server) handleExportBackup(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	ctx := r.Context()
+	h, _ := s.Auth.GetHousehold(ctx, p.HouseholdID)
+	mems, _ := s.Members.List(ctx, p.HouseholdID)
+	now := time.Now()
+	events, _ := s.Calendar.ListEvents(ctx, p.HouseholdID, now.AddDate(-1, 0, 0), now.AddDate(2, 0, 0), "")
+	dayChores, _ := s.Chores.ListForDate(ctx, p.HouseholdID, now)
+	rewards, _ := s.Chores.ListRewards(ctx, p.HouseholdID, now)
+	recipes, _ := s.Meals.ListRecipes(ctx, p.HouseholdID)
+	allLists, _ := s.Lists.ListAll(ctx, p.HouseholdID)
+	listItems := make(map[string]any, len(allLists))
+	for _, l := range allLists {
+		its, _ := s.Lists.ListItems(ctx, p.HouseholdID, l.ID)
+		listItems[l.Name] = its
+	}
+	places, _ := s.Location.ListPlaces(ctx, p.HouseholdID)
+	familyNotes, _ := s.Notes.List(ctx, p.HouseholdID)
+
+	payload := map[string]any{
+		"exported_at": now.UTC().Format(time.RFC3339),
+		"version":     version.Version,
+		"household":   h,
+		"members":     mems,
+		"events":      events,
+		"chores":      dayChores,
+		"rewards":     rewards,
+		"recipes":     recipes,
+		"lists":       allLists,
+		"list_items":  listItems,
+		"places":      places,
+		"notes":       familyNotes,
+	}
+
+	filename := "famframe-backup-" + now.Format("2006-01-02") + ".json"
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(payload)
 }
 
 func (s *Server) handleCheckUpdates(w http.ResponseWriter, r *http.Request) {
@@ -458,16 +533,18 @@ func (s *Server) verifyOAuthState(w http.ResponseWriter, r *http.Request) bool {
 }
 
 func (s *Server) handleGoogleOAuthStart(w http.ResponseWriter, r *http.Request) {
-	if !s.Cfg.GoogleOAuthConfigured() {
-		redirectWithFlash(w, r, "/settings", "", "Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in .env first.")
-		return
-	}
+	p := auth.FromContext(r.Context())
 	state, err := s.setOAuthState(w)
 	if err != nil {
 		redirectWithFlash(w, r, "/settings", "", err.Error())
 		return
 	}
-	http.Redirect(w, r, s.Calendar.GoogleAuthURL(state), http.StatusSeeOther)
+	authURL, err := s.Calendar.GoogleAuthURL(r.Context(), p.HouseholdID, state)
+	if err != nil {
+		redirectWithFlash(w, r, "/settings", "", err.Error())
+		return
+	}
+	http.Redirect(w, r, authURL, http.StatusSeeOther)
 }
 
 func (s *Server) handleGoogleOAuthCallback(w http.ResponseWriter, r *http.Request) {
@@ -489,16 +566,18 @@ func (s *Server) handleGoogleOAuthCallback(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleOutlookOAuthStart(w http.ResponseWriter, r *http.Request) {
-	if !s.Cfg.MicrosoftOAuthConfigured() {
-		redirectWithFlash(w, r, "/settings", "", "Set MICROSOFT_CLIENT_ID and MICROSOFT_CLIENT_SECRET in .env first.")
-		return
-	}
+	p := auth.FromContext(r.Context())
 	state, err := s.setOAuthState(w)
 	if err != nil {
 		redirectWithFlash(w, r, "/settings", "", err.Error())
 		return
 	}
-	http.Redirect(w, r, s.Calendar.OutlookAuthURL(state), http.StatusSeeOther)
+	authURL, err := s.Calendar.OutlookAuthURL(r.Context(), p.HouseholdID, state)
+	if err != nil {
+		redirectWithFlash(w, r, "/settings", "", err.Error())
+		return
+	}
+	http.Redirect(w, r, authURL, http.StatusSeeOther)
 }
 
 func (s *Server) handleOutlookOAuthCallback(w http.ResponseWriter, r *http.Request) {

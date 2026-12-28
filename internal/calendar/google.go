@@ -16,10 +16,133 @@ import (
 	"golang.org/x/oauth2/google"
 )
 
-func (s *Service) GoogleOAuthConfig() *oauth2.Config {
+type OAuthProviderStatus struct {
+	GoogleConfigured  bool
+	GoogleClientID    string
+	GoogleFromDB      bool
+	OutlookConfigured bool
+	OutlookClientID   string
+	OutlookTenantID   string
+	OutlookFromDB     bool
+}
+
+func (s *Service) OAuthStatus(ctx context.Context, householdID string) OAuthProviderStatus {
+	var gID, mID, mTenant string
+	var gSec, mSec []byte
+	_ = s.db.QueryRow(ctx, `
+		SELECT google_client_id, google_client_secret_enc,
+		       microsoft_client_id, microsoft_client_secret_enc, microsoft_tenant_id
+		FROM households WHERE id = $1
+	`, householdID).Scan(&gID, &gSec, &mID, &mSec, &mTenant)
+
+	st := OAuthProviderStatus{
+		OutlookTenantID: "common",
+	}
+	if gID != "" && len(gSec) > 0 {
+		st.GoogleConfigured = true
+		st.GoogleClientID = gID
+		st.GoogleFromDB = true
+	} else if s.cfg.GoogleOAuthConfigured() {
+		st.GoogleConfigured = true
+		st.GoogleClientID = s.cfg.GoogleClientID
+	}
+
+	if mID != "" && len(mSec) > 0 {
+		st.OutlookConfigured = true
+		st.OutlookClientID = mID
+		st.OutlookFromDB = true
+		if mTenant != "" {
+			st.OutlookTenantID = mTenant
+		}
+	} else if s.cfg.MicrosoftOAuthConfigured() {
+		st.OutlookConfigured = true
+		st.OutlookClientID = s.cfg.MicrosoftClientID
+		if s.cfg.MicrosoftTenantID != "" {
+			st.OutlookTenantID = s.cfg.MicrosoftTenantID
+		}
+	}
+	return st
+}
+
+func (s *Service) SaveOAuthCredentials(ctx context.Context, householdID, provider, clientID, clientSecret, tenantID string) error {
+	clientID = strings.TrimSpace(clientID)
+	clientSecret = strings.TrimSpace(clientSecret)
+	tenantID = strings.TrimSpace(tenantID)
+	if tenantID == "" {
+		tenantID = "common"
+	}
+
+	switch provider {
+	case "google":
+		if clientID == "" {
+			// Clear saved DB credentials (falls back to .env if present)
+			_, err := s.db.Exec(ctx, `UPDATE households SET google_client_id = '', google_client_secret_enc = NULL WHERE id = $1`, householdID)
+			return err
+		}
+		if clientSecret == "" {
+			// Keep existing encrypted secret when only updating Client ID
+			var existing []byte
+			_ = s.db.QueryRow(ctx, `SELECT google_client_secret_enc FROM households WHERE id = $1`, householdID).Scan(&existing)
+			if len(existing) == 0 {
+				return errors.New("Google Client Secret is required")
+			}
+			_, err := s.db.Exec(ctx, `UPDATE households SET google_client_id = $1 WHERE id = $2`, clientID, householdID)
+			return err
+		}
+		enc, err := s.encryptToken(clientSecret)
+		if err != nil {
+			return err
+		}
+		_, err = s.db.Exec(ctx, `UPDATE households SET google_client_id = $1, google_client_secret_enc = $2 WHERE id = $3`, clientID, enc, householdID)
+		return err
+
+	case "outlook":
+		if clientID == "" {
+			_, err := s.db.Exec(ctx, `UPDATE households SET microsoft_client_id = '', microsoft_client_secret_enc = NULL, microsoft_tenant_id = 'common' WHERE id = $1`, householdID)
+			return err
+		}
+		if clientSecret == "" {
+			var existing []byte
+			_ = s.db.QueryRow(ctx, `SELECT microsoft_client_secret_enc FROM households WHERE id = $1`, householdID).Scan(&existing)
+			if len(existing) == 0 {
+				return errors.New("Microsoft Client Secret is required")
+			}
+			_, err := s.db.Exec(ctx, `UPDATE households SET microsoft_client_id = $1, microsoft_tenant_id = $2 WHERE id = $3`, clientID, tenantID, householdID)
+			return err
+		}
+		enc, err := s.encryptToken(clientSecret)
+		if err != nil {
+			return err
+		}
+		_, err = s.db.Exec(ctx, `UPDATE households SET microsoft_client_id = $1, microsoft_client_secret_enc = $2, microsoft_tenant_id = $3 WHERE id = $4`, clientID, enc, tenantID, householdID)
+		return err
+
+	default:
+		return errors.New("unsupported provider")
+	}
+}
+
+func (s *Service) GoogleOAuthConfig(ctx context.Context, householdID string) (*oauth2.Config, bool) {
+	clientID := s.cfg.GoogleClientID
+	clientSecret := s.cfg.GoogleClientSecret
+	if householdID != "" {
+		var dbID string
+		var dbSecEnc []byte
+		if err := s.db.QueryRow(ctx, `SELECT google_client_id, google_client_secret_enc FROM households WHERE id = $1`, householdID).Scan(&dbID, &dbSecEnc); err == nil {
+			if dbID != "" && len(dbSecEnc) > 0 {
+				if dec, err := s.decryptToken(dbSecEnc); err == nil && dec != "" {
+					clientID = dbID
+					clientSecret = dec
+				}
+			}
+		}
+	}
+	if clientID == "" || clientSecret == "" {
+		return nil, false
+	}
 	return &oauth2.Config{
-		ClientID:     s.cfg.GoogleClientID,
-		ClientSecret: s.cfg.GoogleClientSecret,
+		ClientID:     clientID,
+		ClientSecret: clientSecret,
 		RedirectURL:  s.cfg.BaseURL + "/settings/calendars/google/callback",
 		Scopes: []string{
 			"https://www.googleapis.com/auth/calendar.events",
@@ -27,18 +150,22 @@ func (s *Service) GoogleOAuthConfig() *oauth2.Config {
 			"https://www.googleapis.com/auth/userinfo.email",
 		},
 		Endpoint: google.Endpoint,
-	}
+	}, true
 }
 
-func (s *Service) GoogleAuthURL(state string) string {
-	return s.GoogleOAuthConfig().AuthCodeURL(state, oauth2.AccessTypeOffline, oauth2.ApprovalForce)
+func (s *Service) GoogleAuthURL(ctx context.Context, householdID, state string) (string, error) {
+	cfg, ok := s.GoogleOAuthConfig(ctx, householdID)
+	if !ok {
+		return "", errors.New("Google OAuth is not configured yet — click Set Up Two-Way in Settings")
+	}
+	return cfg.AuthCodeURL(state, oauth2.AccessTypeOffline, oauth2.ApprovalForce), nil
 }
 
 func (s *Service) StartPendingGoogleOAuth(ctx context.Context, householdID, code string) (string, error) {
-	if !s.cfg.GoogleOAuthConfigured() {
-		return "", errors.New("Google OAuth is not configured in environment")
+	oauthCfg, ok := s.GoogleOAuthConfig(ctx, householdID)
+	if !ok {
+		return "", errors.New("Google OAuth is not configured yet")
 	}
-	oauthCfg := s.GoogleOAuthConfig()
 	tok, err := oauthCfg.Exchange(ctx, code)
 	if err != nil {
 		return "", fmt.Errorf("google token exchange: %w", err)
@@ -66,6 +193,7 @@ func (s *Service) StartPendingGoogleOAuth(ctx context.Context, householdID, code
 	}
 
 	tempConn := &Connection{
+		HouseholdID:     householdID,
 		Provider:        "google",
 		AccessTokenEnc:  accEnc,
 		RefreshTokenEnc: refEnc,
@@ -88,10 +216,10 @@ func (s *Service) StartPendingGoogleOAuth(ctx context.Context, householdID, code
 }
 
 func (s *Service) CompleteGoogleOAuth(ctx context.Context, householdID string, memberID *string, code string) (*Connection, error) {
-	if !s.cfg.GoogleOAuthConfigured() {
-		return nil, errors.New("Google OAuth is not configured in environment")
+	oauthCfg, ok := s.GoogleOAuthConfig(ctx, householdID)
+	if !ok {
+		return nil, errors.New("Google OAuth is not configured yet")
 	}
-	oauthCfg := s.GoogleOAuthConfig()
 	tok, err := oauthCfg.Exchange(ctx, code)
 	if err != nil {
 		return nil, fmt.Errorf("google token exchange: %w", err)
@@ -146,7 +274,8 @@ func (s *Service) CompleteGoogleOAuth(ctx context.Context, householdID string, m
 }
 
 func (s *Service) googleHTTPClient(ctx context.Context, conn *Connection) (*http.Client, error) {
-	if !s.cfg.GoogleOAuthConfigured() {
+	oauthCfg, ok := s.GoogleOAuthConfig(ctx, conn.HouseholdID)
+	if !ok {
 		return nil, errors.New("Google OAuth credentials missing")
 	}
 	acc, err := s.decryptToken(conn.AccessTokenEnc)
@@ -167,7 +296,7 @@ func (s *Service) googleHTTPClient(ctx context.Context, conn *Connection) (*http
 		Expiry:       expiry,
 		TokenType:    "Bearer",
 	}
-	ts := s.GoogleOAuthConfig().TokenSource(ctx, tok)
+	ts := oauthCfg.TokenSource(ctx, tok)
 	newTok, err := ts.Token()
 	if err != nil {
 		return nil, fmt.Errorf("refresh google token: %w", err)

@@ -13,6 +13,8 @@ Designed to run on a single Docker host (including Raspberry Pi `arm64` and stan
 
 ## Screenshots
 
+![FamFrame Kitchen Today Dashboard](docs/screenshots/today-light.png)
+
 | Unified Family Calendar (Light Mode) | Chores & Rewards (Dark Mode) |
 | :---: | :---: |
 | ![FamFrame Calendar](docs/screenshots/calendar-light.png) | ![FamFrame Chores Dark Mode](docs/screenshots/chores-dark.png) |
@@ -23,13 +25,14 @@ Designed to run on a single Docker host (including Raspberry Pi `arm64` and stan
 
 ## Features
 
-- **Unified Family Calendar** — Day, Week, Month, and Agenda views with color-coded member filter pills, recurring local events (`RRULE`), **two-way Google Calendar sync**, **two-way Microsoft Outlook (Graph) sync** (with post-login calendar picker & sub-calendar support), and **`.ics` feed subscriptions** (Apple iCloud, school calendars, sports schedules).
+- **Kitchen "Today" Wall Dashboard (`/today`)** — At-a-glance family home screen combining Today's Schedule, Tomorrow Preview, Tonight's Dinner & Menu, live Kid Chore Progress bars, **Pinned Fridge Notes**, **Event Countdowns**, Family Map whereabouts, and Grocery Snapshot — configurable as your default start screen.
+- **Unified Family Calendar & Easy Sync** — Day, Week, Month, and Agenda views with color-coded member filters, recurring events (`RRULE`), **30-second Quick Connect (Secret iCal links)** for Google/Outlook/Apple with zero developer setup, plus an **In-App Two-Way OAuth Setup Wizard** (AES-256-GCM encrypted in PostgreSQL — no SSH or `.env` editing required).
 - **Chore Chart & Customizable Reward Store** — Side-by-side member columns with live progress bars, daily/weekday/weekend/specific-days/one-off schedules, custom reward currency (`★ Stars`, `🪙 Coins`, `💎 Gems`, `🏆 Points`), manual parent bonus/deduction adjustments, and **quantity & reset-window limits** (*daily, weekly, monthly, one-time*, household-shared or per-person).
 - **Weekly Meal Planner & Recipes** — 7-day Breakfast, Lunch, Dinner, and Snack board with editable saved family recipes and 1-tap **"Send to Grocery List"** that automatically parses and merges ingredient quantities (e.g., `2 lbs` + `1 lb` → `3 lbs`).
 - **Multi-Store Shared Lists & Shopping Trips** — Grocery, Store-specific (*Costco*, *Target*, *Aldi*, etc.), Family To-Do, Packing, and custom lists synced live via Server-Sent Events (SSE), with item **quantities & `−/+` steppers**, **Complete Shopping Trip**, **Past Trips** history, **1-tap Frequent Staples**, and **Copy List**.
 - **Open Family Map & Live School Bus Tracker** — Self-hosted Leaflet + OpenStreetMap map with **OwnTracks** (Android/iOS) and generic JSON webhook location sharing, auto-geofenced **Saved Places** (*Home, School, Work*), 1-tap browser check-in, and an Android notification webhook bridge for **Where'sTheBus** (via MacroDroid or Tasker) with a live Wall Display Bus Alert Banner.
 - **Ambient Photo Frame Screensaver** — Multi-photo upload with pure-Go automatic resizing & thumbnails, album controls, idle-triggered Ken Burns slideshow with **Clock + Local Weather (Open-Meteo, no API key required) + "Up Next" Event** overlay, and **Night Auto-Dim** sleep hours.
-- **Wall Kiosk Mode, Kid Accounts & Personalization** — Pair wall displays via **QR code**, optional 4–8 digit Parent PIN protection, role-separated **Parent vs. Member/Kid** logins, 5 household accent themes (*Terracotta, Sage, Ocean, Plum, Amber*), 12h/24h clock toggle, and per-device **Light / Dark Mode**.
+- **Wall Kiosk Mode, Kid Accounts & Self-Host Essentials** — Pair wall displays via **QR code**, optional 4–8 digit Parent PIN protection, role-separated **Parent vs. Member/Kid** logins with in-app **Password Reset**, **1-click JSON Household Backup Export**, built-in GitHub Release **Update Checker**, 5 household accent themes, 12h/24h clock toggle, and per-device **Light / Dark Mode**.
 
 ---
 

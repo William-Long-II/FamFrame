@@ -16,14 +16,34 @@ import (
 	"golang.org/x/oauth2/microsoft"
 )
 
-func (s *Service) OutlookOAuthConfig() *oauth2.Config {
+func (s *Service) OutlookOAuthConfig(ctx context.Context, householdID string) (*oauth2.Config, bool) {
+	clientID := s.cfg.MicrosoftClientID
+	clientSecret := s.cfg.MicrosoftClientSecret
 	tenant := s.cfg.MicrosoftTenantID
+	if householdID != "" {
+		var dbID, dbTenant string
+		var dbSecEnc []byte
+		if err := s.db.QueryRow(ctx, `SELECT microsoft_client_id, microsoft_client_secret_enc, microsoft_tenant_id FROM households WHERE id = $1`, householdID).Scan(&dbID, &dbSecEnc, &dbTenant); err == nil {
+			if dbID != "" && len(dbSecEnc) > 0 {
+				if dec, err := s.decryptToken(dbSecEnc); err == nil && dec != "" {
+					clientID = dbID
+					clientSecret = dec
+					if dbTenant != "" {
+						tenant = dbTenant
+					}
+				}
+			}
+		}
+	}
+	if clientID == "" || clientSecret == "" {
+		return nil, false
+	}
 	if tenant == "" {
 		tenant = "common"
 	}
 	return &oauth2.Config{
-		ClientID:     s.cfg.MicrosoftClientID,
-		ClientSecret: s.cfg.MicrosoftClientSecret,
+		ClientID:     clientID,
+		ClientSecret: clientSecret,
 		RedirectURL:  s.cfg.BaseURL + "/settings/calendars/outlook/callback",
 		Scopes: []string{
 			"offline_access",
@@ -31,18 +51,22 @@ func (s *Service) OutlookOAuthConfig() *oauth2.Config {
 			"Calendars.ReadWrite",
 		},
 		Endpoint: microsoft.AzureADEndpoint(tenant),
-	}
+	}, true
 }
 
-func (s *Service) OutlookAuthURL(state string) string {
-	return s.OutlookOAuthConfig().AuthCodeURL(state, oauth2.AccessTypeOffline)
+func (s *Service) OutlookAuthURL(ctx context.Context, householdID, state string) (string, error) {
+	cfg, ok := s.OutlookOAuthConfig(ctx, householdID)
+	if !ok {
+		return "", errors.New("Microsoft Outlook OAuth is not configured yet — click Set Up Two-Way in Settings")
+	}
+	return cfg.AuthCodeURL(state, oauth2.AccessTypeOffline), nil
 }
 
 func (s *Service) StartPendingOutlookOAuth(ctx context.Context, householdID, code string) (string, error) {
-	if !s.cfg.MicrosoftOAuthConfigured() {
-		return "", errors.New("Microsoft Outlook OAuth is not configured in environment")
+	oauthCfg, ok := s.OutlookOAuthConfig(ctx, householdID)
+	if !ok {
+		return "", errors.New("Microsoft Outlook OAuth is not configured yet")
 	}
-	oauthCfg := s.OutlookOAuthConfig()
 	tok, err := oauthCfg.Exchange(ctx, code)
 	if err != nil {
 		return "", fmt.Errorf("outlook token exchange: %w", err)
@@ -75,6 +99,7 @@ func (s *Service) StartPendingOutlookOAuth(ctx context.Context, householdID, cod
 	}
 
 	tempConn := &Connection{
+		HouseholdID:     householdID,
 		Provider:        "outlook",
 		AccessTokenEnc:  accEnc,
 		RefreshTokenEnc: refEnc,
@@ -97,10 +122,10 @@ func (s *Service) StartPendingOutlookOAuth(ctx context.Context, householdID, cod
 }
 
 func (s *Service) CompleteOutlookOAuth(ctx context.Context, householdID string, memberID *string, code string) (*Connection, error) {
-	if !s.cfg.MicrosoftOAuthConfigured() {
-		return nil, errors.New("Microsoft Outlook OAuth is not configured in environment")
+	oauthCfg, ok := s.OutlookOAuthConfig(ctx, householdID)
+	if !ok {
+		return nil, errors.New("Microsoft Outlook OAuth is not configured yet")
 	}
-	oauthCfg := s.OutlookOAuthConfig()
 	tok, err := oauthCfg.Exchange(ctx, code)
 	if err != nil {
 		return nil, fmt.Errorf("outlook token exchange: %w", err)
@@ -159,7 +184,8 @@ func (s *Service) CompleteOutlookOAuth(ctx context.Context, householdID string, 
 }
 
 func (s *Service) outlookHTTPClient(ctx context.Context, conn *Connection) (*http.Client, error) {
-	if !s.cfg.MicrosoftOAuthConfigured() {
+	oauthCfg, ok := s.OutlookOAuthConfig(ctx, conn.HouseholdID)
+	if !ok {
 		return nil, errors.New("Microsoft OAuth credentials missing")
 	}
 	acc, err := s.decryptToken(conn.AccessTokenEnc)
@@ -180,7 +206,7 @@ func (s *Service) outlookHTTPClient(ctx context.Context, conn *Connection) (*htt
 		Expiry:       expiry,
 		TokenType:    "Bearer",
 	}
-	ts := s.OutlookOAuthConfig().TokenSource(ctx, tok)
+	ts := oauthCfg.TokenSource(ctx, tok)
 	newTok, err := ts.Token()
 	if err != nil {
 		return nil, fmt.Errorf("refresh outlook token: %w", err)

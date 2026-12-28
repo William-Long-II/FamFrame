@@ -119,7 +119,7 @@ templ AppShell(props ShellProps) {
 				<!-- Tablet & Wall Display Left Navigation Rail (768px+) -->
 				<aside class="hidden md:flex md:flex-col md:w-20 xl:w-56 bg-surface border-r border-stone-200/75 px-2.5 xl:px-3.5 py-5 justify-between sticky top-0 h-screen shrink-0 z-30">
 					<div class="space-y-6">
-						<a href="/calendar" class="flex items-center justify-center xl:justify-start gap-3 px-1.5">
+						<a href="/today" class="flex items-center justify-center xl:justify-start gap-3 px-1.5">
 							<img src="/static/icons/icon.svg" alt="FamFrame" class="w-10 h-10 rounded-2xl shadow-xs shrink-0"/>
 							<div class="hidden xl:block min-w-0">
 								<div class="font-bold text-base leading-tight truncate text-ink">{ props.Household.Name }</div>
@@ -130,6 +130,7 @@ templ AppShell(props ShellProps) {
 							</div>
 						</a>
 						<nav class="space-y-1.5">
+							@navItem("/today", "Today", "home", props.ActiveNav == "today")
 							@navItem("/calendar", "Calendar", "calendar", props.ActiveNav == "calendar")
 							@navItem("/chores", "Chores", "chores", props.ActiveNav == "chores")
 							@navItem("/meals", "Meals", "meals", props.ActiveNav == "meals")
@@ -214,6 +215,14 @@ templ AppShell(props ShellProps) {
 								<span x-show="!isDark">@NavIcon("moon", "w-4 h-4 sm:w-5 sm:h-5")</span>
 								<span x-show="isDark" x-cloak>@NavIcon("sun", "w-4 h-4 sm:w-5 sm:h-5")</span>
 							</button>
+							<a
+								href="/photos"
+								class="md:hidden inline-flex items-center justify-center w-9 h-9 rounded-2xl bg-surface border border-stone-200/75 text-ink-muted hover:text-brand card-soft"
+								title="Family Photos"
+								aria-label="Family Photos"
+							>
+								@NavIcon("photos", "w-5 h-5")
+							</a>
 							<button
 								type="button"
 								@click="openScreensaver()"
@@ -282,12 +291,12 @@ templ AppShell(props ShellProps) {
 
 			<!-- Mobile Bottom Navigation Bar (< 768px only) -->
 			<nav class="md:hidden fixed bottom-0 inset-x-0 z-30 bg-surface/95 backdrop-blur-md border-t border-stone-200/80 px-1 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] flex items-center justify-around gap-0.5">
+				@mobileNavItem("/today", "Today", "home", props.ActiveNav == "today")
 				@mobileNavItem("/calendar", "Cal", "calendar", props.ActiveNav == "calendar")
 				@mobileNavItem("/chores", "Chores", "chores", props.ActiveNav == "chores")
 				@mobileNavItem("/meals", "Meals", "meals", props.ActiveNav == "meals")
 				@mobileNavItem("/lists", "Lists", "lists", props.ActiveNav == "lists")
 				@mobileNavItem("/map", "Map", "map", props.ActiveNav == "map")
-				@mobileNavItem("/photos", "Photos", "photos", props.ActiveNav == "photos")
 				if props.Principal == nil || props.Principal.CanAccessSettings() {
 					@mobileNavItem("/settings", "More", "settings", props.ActiveNav == "settings")
 				}

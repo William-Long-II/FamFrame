@@ -14,6 +14,7 @@ type SettingsData struct {
 	KioskDevices      []auth.KioskDevice
 	Users             []auth.UserAccount
 	UpdateInfo        version.UpdateInfo
+	OAuth             calendar.OAuthProviderStatus
 	NewPairingCode    *auth.PairingCode
 	PairingURL        string
 	GoogleConfigured  bool
@@ -38,8 +39,14 @@ templ SettingsPage(data SettingsData) {
 	@AppShell(data.Shell) {
 		<div
 			class="space-y-5 max-w-5xl mx-auto"
-			x-data="{ editMember: { open: false, id: '', name: '', role: 'kid', emoji: '🦊', color: '#3B82F6' } }"
-			@keydown.escape.window="editMember.open = false"
+			x-data="{
+				editMember: { open: false, id: '', name: '', role: 'kid', emoji: '🦊', color: '#3B82F6' },
+				quickGuide: 'google',
+				oauthModal: { open: false, provider: 'google', clientId: '', tenantId: 'common', hasSaved: false },
+				resetPw: { open: false, userId: '', userName: '' },
+				copiedUri: false
+			}"
+			@keydown.escape.window="editMember.open = false; oauthModal.open = false; resetPw.open = false"
 		>
 			<div class="flex items-center justify-between gap-3">
 				<div>
@@ -58,82 +65,158 @@ templ SettingsPage(data SettingsData) {
 			<!-- 1. Calendar Sync (Google, Outlook, .ics / Apple) -->
 			<section class="bg-surface rounded-3xl border border-stone-200/75 p-5 sm:p-6 card-soft space-y-5">
 				<div>
-					<h2 class="text-lg font-bold text-ink">Calendar Sync (Google, Outlook &amp; .ics)</h2>
-					<p class="text-sm text-ink-muted">Two-way sync with Google Calendar and Microsoft Outlook, plus read-only .ics feeds for Apple iCloud, schools, and sports teams.</p>
+					<h2 class="text-lg font-bold text-ink">Calendar Sync (Google, Outlook &amp; Apple)</h2>
+					<p class="text-sm text-ink-muted">Use <strong>Quick Connect</strong> (30 seconds, zero developer setup) for automatic read sync, or enable <strong>Two-Way Sync</strong> to edit Google &amp; Outlook events from the wall.</p>
 				</div>
 
-				<div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-					<div class="p-4 rounded-2xl bg-cream/70 border border-stone-200/60 flex items-center justify-between gap-3">
+				<!-- Option A: Quick Connect (Zero Developer Console) -->
+				<div class="p-4 sm:p-5 rounded-3xl bg-cream/65 border border-stone-200/70 space-y-4">
+					<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
 						<div>
-							<div class="font-bold text-ink text-sm sm:text-base">Google Calendar</div>
-							<div class="text-xs text-ink-muted">Two-way sync (create, edit, delete)</div>
+							<div class="flex items-center gap-2">
+								<span class="px-2 py-0.5 rounded-lg bg-sage/15 text-sage text-[10px] font-bold uppercase tracking-wider">Easiest · 30 sec</span>
+								<h3 class="font-bold text-sm sm:text-base text-ink">Quick Connect (Secret iCal Link — No Developer Console)</h3>
+							</div>
+							<p class="text-xs text-ink-muted mt-0.5">Works with Google Calendar, Outlook.com, Apple iCloud, schools, and sports teams. Syncs automatically every 5 minutes.</p>
 						</div>
-						if data.GoogleConfigured {
-							<a href="/settings/calendars/google/start" class="px-4 py-2 rounded-xl bg-[#4285F4] hover:opacity-90 text-white font-semibold text-sm shrink-0">
-								Connect Google
-							</a>
-						} else {
-							<span class="px-3 py-1.5 rounded-xl bg-amber-100 text-amber-900 text-xs font-semibold shrink-0" title="Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in .env">
-								Add OAuth Env
-							</span>
-						}
+						<div class="inline-flex bg-surface p-1 rounded-xl border border-stone-200/70 self-start shrink-0">
+							<button type="button" @click="quickGuide = 'google'" :class="quickGuide === 'google' ? 'bg-brand text-white shadow-xs' : 'text-ink-muted hover:text-ink'" class="px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer transition">Google</button>
+							<button type="button" @click="quickGuide = 'outlook'" :class="quickGuide === 'outlook' ? 'bg-brand text-white shadow-xs' : 'text-ink-muted hover:text-ink'" class="px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer transition">Outlook</button>
+							<button type="button" @click="quickGuide = 'apple'" :class="quickGuide === 'apple' ? 'bg-brand text-white shadow-xs' : 'text-ink-muted hover:text-ink'" class="px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer transition">Apple</button>
+						</div>
 					</div>
 
-					<div class="p-4 rounded-2xl bg-cream/70 border border-stone-200/60 flex items-center justify-between gap-3">
-						<div>
-							<div class="font-bold text-ink text-sm sm:text-base">Microsoft Outlook</div>
-							<div class="text-xs text-ink-muted">Two-way sync via Microsoft Graph</div>
-						</div>
-						if data.OutlookConfigured {
-							<a href="/settings/calendars/outlook/start" class="px-4 py-2 rounded-xl bg-[#0078D4] hover:opacity-90 text-white font-semibold text-sm shrink-0">
-								Connect Outlook
-							</a>
-						} else {
-							<span class="px-3 py-1.5 rounded-xl bg-amber-100 text-amber-900 text-xs font-semibold shrink-0" title="Set MICROSOFT_CLIENT_ID and MICROSOFT_CLIENT_SECRET in .env">
-								Add OAuth Env
-							</span>
-						}
+					<div x-show="quickGuide === 'google'" class="text-xs text-ink-muted leading-relaxed bg-surface/80 rounded-2xl p-3.5 border border-stone-200/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+						<ol class="list-decimal list-inside space-y-1">
+							<li>Open <strong class="text-ink">Google Calendar Settings</strong> and click your calendar under <em>Settings for my calendars</em>.</li>
+							<li>Scroll down to <strong class="text-ink">Integrate calendar</strong> and copy <strong class="text-ink">Secret address in iCal format</strong>.</li>
+							<li>Paste it below — done!</li>
+						</ol>
+						<a href="https://calendar.google.com/calendar/u/0/r/settings" target="_blank" rel="noopener" class="shrink-0 px-3.5 py-2 rounded-xl bg-cream hover:bg-cream-dark text-ink font-semibold text-xs whitespace-nowrap transition">Open Google Settings ↗</a>
 					</div>
+
+					<div x-show="quickGuide === 'outlook'" x-cloak class="text-xs text-ink-muted leading-relaxed bg-surface/80 rounded-2xl p-3.5 border border-stone-200/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+						<ol class="list-decimal list-inside space-y-1">
+							<li>Open <strong class="text-ink">Outlook.com Calendar Settings → Shared calendars</strong>.</li>
+							<li>Under <strong class="text-ink">Publish a calendar</strong>, pick your calendar, choose <em>Can view all details</em>, and click <strong class="text-ink">Publish</strong>.</li>
+							<li>Copy the <strong class="text-ink">ICS</strong> link and paste it below!</li>
+						</ol>
+						<a href="https://outlook.live.com/calendar/0/options/calendar/SharedCalendars" target="_blank" rel="noopener" class="shrink-0 px-3.5 py-2 rounded-xl bg-cream hover:bg-cream-dark text-ink font-semibold text-xs whitespace-nowrap transition">Open Outlook Publish ↗</a>
+					</div>
+
+					<div x-show="quickGuide === 'apple'" x-cloak class="text-xs text-ink-muted leading-relaxed bg-surface/80 rounded-2xl p-3.5 border border-stone-200/60">
+						<ol class="list-decimal list-inside space-y-1">
+							<li>On iPhone/iPad open <strong class="text-ink">Calendar → Calendars → (i)</strong> next to a calendar (or go to <strong class="text-ink">iCloud.com/calendar</strong>).</li>
+							<li>Turn on <strong class="text-ink">Public Calendar</strong>, tap <strong class="text-ink">Share Link</strong>, and paste the <code class="px-1 rounded bg-cream">webcal://</code> link below.</li>
+						</ol>
+					</div>
+
+					<!-- Add .ics Feed -->
+					<form method="POST" action="/settings/calendars/ics" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+						<div class="lg:col-span-3">
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Calendar Name</label>
+							<input name="name" required placeholder="Mom's Google, School..." class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-surface text-sm"/>
+						</div>
+						<div class="lg:col-span-4">
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Secret iCal / .ics / webcal:// URL</label>
+							<input name="ics_url" required placeholder="https://calendar.google.com/calendar/ical/..." class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-surface text-sm"/>
+						</div>
+						<div class="lg:col-span-2">
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Member</label>
+							<select name="member_id" class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-surface text-sm">
+								<option value="">Family</option>
+								for _, m := range data.Members {
+									<option value={ m.ID }>{ m.Name }</option>
+								}
+							</select>
+						</div>
+						<div class="lg:col-span-1">
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Color</label>
+							<input name="color" type="color" value="#6366F1" class="w-full h-11 rounded-2xl border border-stone-200 bg-surface p-1 cursor-pointer"/>
+						</div>
+						<div class="sm:col-span-2 lg:col-span-2">
+							<button type="submit" class="w-full h-11 px-4 rounded-2xl bg-sage hover:opacity-90 text-white font-semibold text-sm cursor-pointer whitespace-nowrap transition">Connect Feed</button>
+						</div>
+					</form>
 				</div>
 
-				if !data.GoogleConfigured || !data.OutlookConfigured {
-					<details class="text-xs text-ink-muted bg-cream/80 rounded-2xl p-3.5 border border-stone-200/60">
-						<summary class="font-semibold text-ink cursor-pointer select-none">Server Admin Setup: One-time Google &amp; Outlook OAuth Guide</summary>
-						<div class="mt-2.5 space-y-1.5 leading-relaxed">
-							<p>Configure your OAuth keys once in <code class="px-1.5 py-0.5 rounded bg-surface border border-stone-200">.env</code> — after that, any family member simply clicks Connect and signs in.</p>
-							<div>Google Redirect URI: <code class="px-1.5 py-0.5 rounded bg-surface border border-stone-200">{ data.BaseURL }/settings/calendars/google/callback</code></div>
-							<div>Outlook Redirect URI: <code class="px-1.5 py-0.5 rounded bg-surface border border-stone-200">{ data.BaseURL }/settings/calendars/outlook/callback</code></div>
+				<!-- Option B: Full Two-Way Sync (In-App OAuth Configuration — No .env Editing Needed) -->
+				<div class="space-y-2.5">
+					<div class="text-xs font-bold uppercase tracking-wider text-ink-muted">Two-Way Sync (Create, Edit &amp; Delete Events From FamFrame)</div>
+					<div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+						<div class="p-4 rounded-2xl bg-cream/70 border border-stone-200/60 flex items-center justify-between gap-3">
+							<div class="min-w-0">
+								<div class="font-bold text-ink text-sm sm:text-base">Google Calendar</div>
+								<div class="text-xs text-ink-muted">
+									if data.GoogleConfigured {
+										Two-way ready · Click Connect to pick calendars
+									} else {
+										Paste Client ID &amp; Secret once right here (no SSH)
+									}
+								</div>
+							</div>
+							<div class="flex items-center gap-1.5 shrink-0">
+								if data.GoogleConfigured {
+									<a href="/settings/calendars/google/start" class="px-3.5 py-2 rounded-xl bg-[#4285F4] hover:opacity-90 text-white font-semibold text-xs sm:text-sm">
+										Connect
+									</a>
+									<button
+										type="button"
+										@click={ openOAuthModalJS("google", data.OAuth.GoogleClientID, "common", data.OAuth.GoogleFromDB) }
+										class="px-2.5 py-2 rounded-xl bg-surface border border-stone-200 text-xs font-semibold text-ink-muted hover:text-ink cursor-pointer"
+										title="Edit Google OAuth keys"
+									>
+										Keys
+									</button>
+								} else {
+									<button
+										type="button"
+										@click={ openOAuthModalJS("google", data.OAuth.GoogleClientID, "common", false) }
+										class="px-3.5 py-2 rounded-xl bg-surface border border-stone-200 hover:bg-cream-dark text-ink font-semibold text-xs sm:text-sm cursor-pointer transition"
+									>
+										Set Up Two-Way
+									</button>
+								}
+							</div>
 						</div>
-					</details>
-				}
 
-				<!-- Add .ics Feed -->
-				<form method="POST" action="/settings/calendars/ics" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end pt-3 border-t border-stone-100">
-					<div class="lg:col-span-3">
-						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Feed Name</label>
-						<input name="name" required placeholder="iCloud, School..." class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+						<div class="p-4 rounded-2xl bg-cream/70 border border-stone-200/60 flex items-center justify-between gap-3">
+							<div class="min-w-0">
+								<div class="font-bold text-ink text-sm sm:text-base">Microsoft Outlook</div>
+								<div class="text-xs text-ink-muted">
+									if data.OutlookConfigured {
+										Two-way ready · Click Connect to pick calendars
+									} else {
+										Paste Client ID &amp; Secret once right here (no SSH)
+									}
+								</div>
+							</div>
+							<div class="flex items-center gap-1.5 shrink-0">
+								if data.OutlookConfigured {
+									<a href="/settings/calendars/outlook/start" class="px-3.5 py-2 rounded-xl bg-[#0078D4] hover:opacity-90 text-white font-semibold text-xs sm:text-sm">
+										Connect
+									</a>
+									<button
+										type="button"
+										@click={ openOAuthModalJS("outlook", data.OAuth.OutlookClientID, data.OAuth.OutlookTenantID, data.OAuth.OutlookFromDB) }
+										class="px-2.5 py-2 rounded-xl bg-surface border border-stone-200 text-xs font-semibold text-ink-muted hover:text-ink cursor-pointer"
+										title="Edit Outlook OAuth keys"
+									>
+										Keys
+									</button>
+								} else {
+									<button
+										type="button"
+										@click={ openOAuthModalJS("outlook", data.OAuth.OutlookClientID, data.OAuth.OutlookTenantID, false) }
+										class="px-3.5 py-2 rounded-xl bg-surface border border-stone-200 hover:bg-cream-dark text-ink font-semibold text-xs sm:text-sm cursor-pointer transition"
+									>
+										Set Up Two-Way
+									</button>
+								}
+							</div>
+						</div>
 					</div>
-					<div class="lg:col-span-4">
-						<label class="block text-xs font-semibold text-ink-muted mb-1.5">.ics / webcal:// URL</label>
-						<input name="ics_url" required placeholder="https://... or webcal://..." class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
-					</div>
-					<div class="lg:col-span-2">
-						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Member</label>
-						<select name="member_id" class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm">
-							<option value="">Family</option>
-							for _, m := range data.Members {
-								<option value={ m.ID }>{ m.Name }</option>
-							}
-						</select>
-					</div>
-					<div class="lg:col-span-1">
-						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Color</label>
-						<input name="color" type="color" value="#6366F1" class="w-full h-11 rounded-2xl border border-stone-200 bg-cream/60 p-1 cursor-pointer"/>
-					</div>
-					<div class="sm:col-span-2 lg:col-span-2">
-						<button type="submit" class="w-full h-11 px-4 rounded-2xl bg-sage hover:opacity-90 text-white font-semibold text-sm cursor-pointer whitespace-nowrap transition">Add .ics Feed</button>
-					</div>
-				</form>
+				</div>
 
 				if len(data.Connections) > 0 {
 					<div class="divide-y divide-stone-100 pt-2">
@@ -403,6 +486,13 @@ templ SettingsPage(data SettingsData) {
 						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Photo Slide Interval (seconds)</label>
 						<input name="screensaver_interval_sec" type="number" min="5" max="300" value={ formatInt(data.Shell.Household.ScreensaverIntervalSec) } class="w-full h-11 px-4 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
 					</div>
+					<div>
+						<label class="block text-xs font-semibold text-ink-muted mb-1.5">Default Start Screen</label>
+						<select name="default_view" class="w-full h-11 px-4 rounded-2xl border border-stone-200 bg-cream/60 text-sm">
+							<option value="today" selected?={ data.Shell.Household.DefaultView != "calendar" }>Kitchen Today Dashboard</option>
+							<option value="calendar" selected?={ data.Shell.Household.DefaultView == "calendar" }>Family Calendar</option>
+						</select>
+					</div>
 					<div class="sm:col-span-2 flex flex-wrap items-center gap-x-6 gap-y-3 pt-1">
 						<label class="inline-flex items-center gap-2 text-sm font-semibold text-ink cursor-pointer">
 							<input type="checkbox" name="clock_24h" value="1" checked?={ data.Shell.Household.Clock24h } class="w-5 h-5 rounded accent-brand"/>
@@ -456,21 +546,30 @@ templ SettingsPage(data SettingsData) {
 										}
 									</span>
 								</div>
-								if data.Shell.Principal != nil && u.ID != data.Shell.Principal.UserID {
-									<form method="POST" action={ templ.SafeURL("/settings/users/" + u.ID + "/delete") }>
-										<button
-											type="submit"
-											data-confirm-title="Remove Login Account?"
-											data-confirm="Remove this family login account? They will be signed out immediately."
-											data-confirm-btn="Remove"
-											class="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold cursor-pointer"
-										>
-											Remove
-										</button>
-									</form>
-								} else {
-									<span class="text-xs text-ink-muted font-medium">You</span>
-								}
+								<div class="flex items-center gap-1.5 shrink-0">
+									<button
+										type="button"
+										@click={ "resetPw={open:true,userId:" + jsQuote(u.ID) + ",userName:" + jsQuote(u.Name) + "}" }
+										class="px-3 py-1.5 rounded-xl bg-cream hover:bg-cream-dark text-ink text-xs font-semibold cursor-pointer"
+									>
+										Reset Password
+									</button>
+									if data.Shell.Principal != nil && u.ID != data.Shell.Principal.UserID {
+										<form method="POST" action={ templ.SafeURL("/settings/users/" + u.ID + "/delete") }>
+											<button
+												type="submit"
+												data-confirm-title="Remove Login Account?"
+												data-confirm="Remove this family login account? They will be signed out immediately."
+												data-confirm-btn="Remove"
+												class="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold cursor-pointer"
+											>
+												Remove
+											</button>
+										</form>
+									} else {
+										<span class="text-xs text-ink-muted font-medium px-1">You</span>
+									}
+								</div>
 							</div>
 						}
 					</div>
@@ -517,6 +616,7 @@ templ SettingsPage(data SettingsData) {
 						<p class="text-xs text-ink-muted mt-1">Open-source (MIT) self-hosted digital family wall planner &amp; ambient photo frame.</p>
 					</div>
 					<div class="flex items-center gap-2 flex-wrap shrink-0">
+						<a href="/settings/export" class="px-3.5 py-2 rounded-xl bg-cream hover:bg-cream-dark text-xs font-semibold text-ink transition">Download Backup (JSON)</a>
 						<form method="POST" action="/settings/check-updates">
 							<button type="submit" class="px-3.5 py-2 rounded-xl bg-cream hover:bg-cream-dark text-xs font-semibold text-ink cursor-pointer transition">Check for Updates</button>
 						</form>
@@ -548,6 +648,98 @@ templ SettingsPage(data SettingsData) {
 					</div>
 				}
 			</section>
+
+			<!-- In-App Two-Way OAuth Setup Modal (No SSH / No .env Editing) -->
+			<div
+				x-show="oauthModal.open"
+				x-cloak
+				class="fixed inset-0 z-40 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+				@click.self="oauthModal.open = false"
+			>
+				<div class="bg-surface rounded-3xl shadow-2xl border border-stone-200/80 w-full max-w-lg max-h-[90vh] overflow-y-auto p-6 space-y-4">
+					<div class="flex items-center justify-between">
+						<h3 class="text-lg font-bold text-ink" x-text="oauthModal.provider === 'google' ? 'Set Up Google Two-Way Sync' : 'Set Up Outlook Two-Way Sync'"></h3>
+						<button type="button" @click="oauthModal.open = false" class="w-9 h-9 rounded-xl bg-cream hover:bg-cream-dark font-bold text-ink-muted cursor-pointer">✕</button>
+					</div>
+
+					<div class="p-3.5 rounded-2xl bg-cream/70 border border-stone-200/60 space-y-2.5 text-xs text-ink-muted leading-relaxed">
+						<div class="flex items-center justify-between gap-2">
+							<span class="font-bold text-ink">Step 1 · Copy Your Redirect URI</span>
+							<button
+								type="button"
+								@click={ "navigator.clipboard?.writeText(" + jsQuote(data.BaseURL) + " + '/settings/calendars/' + oauthModal.provider + '/callback'); copiedUri = true; setTimeout(() => copiedUri = false, 2200)" }
+								class="px-2.5 py-1 rounded-lg bg-sage text-white font-semibold cursor-pointer hover:opacity-90"
+							>
+								<span x-text="copiedUri ? 'Copied ✓' : 'Copy URI'">Copy URI</span>
+							</button>
+						</div>
+						<code class="block px-3 py-2 rounded-xl bg-surface border border-stone-200/80 font-mono text-[11px] text-ink break-all select-all" x-text={ jsQuote(data.BaseURL) + " + '/settings/calendars/' + oauthModal.provider + '/callback'" }></code>
+
+						<div x-show="oauthModal.provider === 'google'" class="space-y-1.5 pt-1">
+							<div class="font-bold text-ink">Step 2 · Create Web OAuth Credentials in Google Cloud</div>
+							<ol class="list-decimal list-inside space-y-1">
+								<li>Enable <strong>Google Calendar API</strong> and add your family&apos;s emails as Test Users on the OAuth Consent Screen.</li>
+								<li>Create an <strong>OAuth Client ID (Web application)</strong> with the Redirect URI above.</li>
+							</ol>
+							<a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener" class="inline-block mt-1 font-bold text-brand hover:underline">Open Google Cloud Credentials ↗</a>
+						</div>
+
+						<div x-show="oauthModal.provider === 'outlook'" x-cloak class="space-y-1.5 pt-1">
+							<div class="font-bold text-ink">Step 2 · Register App in Microsoft Entra</div>
+							<ol class="list-decimal list-inside space-y-1">
+								<li>Click <strong>New registration</strong> → select <em>Accounts in any organizational directory and personal Microsoft accounts</em>, paste the Web Redirect URI above.</li>
+								<li>Add Delegated API permissions: <code class="px-1 rounded bg-surface">User.Read</code>, <code class="px-1 rounded bg-surface">Calendars.ReadWrite</code>, <code class="px-1 rounded bg-surface">offline_access</code>, then create a Client Secret.</li>
+							</ol>
+							<a href="https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade" target="_blank" rel="noopener" class="inline-block mt-1 font-bold text-brand hover:underline">Open Microsoft Entra App Registrations ↗</a>
+						</div>
+					</div>
+
+					<form method="POST" action="/settings/oauth" class="space-y-3.5">
+						<input type="hidden" name="provider" :value="oauthModal.provider"/>
+						<div>
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Client ID</label>
+							<input name="client_id" x-model="oauthModal.clientId" required placeholder="Paste Client ID here" class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm font-mono"/>
+						</div>
+						<div>
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Client Secret <span x-show="oauthModal.hasSaved" class="font-normal">(leave blank to keep saved secret)</span></label>
+							<input name="client_secret" type="password" :required="!oauthModal.hasSaved" placeholder="Paste Client Secret (encrypted with AES-256-GCM)" class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+						</div>
+						<div x-show="oauthModal.provider === 'outlook'" x-cloak>
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Tenant ID (usually &quot;common&quot;)</label>
+							<input name="tenant_id" x-model="oauthModal.tenantId" placeholder="common" class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+						</div>
+						<div class="flex justify-end gap-2 pt-1">
+							<button type="button" @click="oauthModal.open = false" class="px-4 py-2.5 rounded-2xl bg-cream hover:bg-cream-dark text-ink-muted font-semibold text-sm cursor-pointer">Cancel</button>
+							<button type="submit" class="px-6 py-2.5 rounded-2xl bg-brand hover:bg-brand-dark text-white font-semibold text-sm cursor-pointer">Save Credentials</button>
+						</div>
+					</form>
+				</div>
+			</div>
+
+			<!-- Reset Family Account Password Modal -->
+			<div
+				x-show="resetPw.open"
+				x-cloak
+				class="fixed inset-0 z-40 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+				@click.self="resetPw.open = false"
+			>
+				<div class="bg-surface rounded-3xl shadow-2xl border border-stone-200/80 w-full max-w-sm p-6 space-y-4">
+					<div class="flex items-center justify-between">
+						<h3 class="text-lg font-bold text-ink" x-text="'Reset Password · ' + resetPw.userName"></h3>
+						<button type="button" @click="resetPw.open = false" class="w-9 h-9 rounded-xl bg-cream hover:bg-cream-dark font-bold text-ink-muted cursor-pointer">✕</button>
+					</div>
+					<form method="POST" :action="'/settings/users/' + resetPw.userId + '/reset-password'" class="space-y-4">
+						<div>
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">New Password (6+ characters)</label>
+							<input name="password" type="password" minlength="6" required placeholder="Enter new password" class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+						</div>
+						<div class="flex justify-end gap-2 pt-1">
+							<button type="button" @click="resetPw.open = false" class="px-4 py-2.5 rounded-2xl bg-cream hover:bg-cream-dark text-ink-muted font-semibold text-sm cursor-pointer">Cancel</button>
+							<button type="submit" class="px-5 py-2.5 rounded-2xl bg-brand hover:bg-brand-dark text-white font-semibold text-sm cursor-pointer">Update Password</button>
+						</div>
+					</form>
+				</div>
+			</div>
 
 			<!-- Edit Family Member Modal -->
 			<div
@@ -596,6 +788,17 @@ templ SettingsPage(data SettingsData) {
 
 func openMemberEditJS(m members.Member) string {
 	return "editMember={open:true,id:" + jsQuote(m.ID) + ",name:" + jsQuote(m.Name) + ",role:" + jsQuote(m.Role) + ",emoji:" + jsQuote(m.AvatarEmoji) + ",color:" + jsQuote(m.Color) + "}"
+}
+
+func openOAuthModalJS(provider, clientID, tenantID string, hasSaved bool) string {
+	hs := "false"
+	if hasSaved {
+		hs = "true"
+	}
+	if tenantID == "" {
+		tenantID = "common"
+	}
+	return "oauthModal={open:true,provider:" + jsQuote(provider) + ",clientId:" + jsQuote(clientID) + ",tenantId:" + jsQuote(tenantID) + ",hasSaved:" + hs + "}"
 }
 
 templ SubCalendarsModal(data SubCalendarsModalData) {

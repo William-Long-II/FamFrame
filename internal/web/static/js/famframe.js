@@ -194,7 +194,7 @@
         es.addEventListener('connected', () => {
           this.sseConnected = true;
         });
-        ['calendar', 'chores', 'meals', 'lists', 'photos', 'location', 'bus', 'settings'].forEach((topic) => {
+        ['calendar', 'chores', 'meals', 'lists', 'photos', 'location', 'bus', 'notes', 'settings'].forEach((topic) => {
           es.addEventListener(topic, () => {
             if (window.htmx) {
               window.htmx.trigger(document.body, 'ff:' + topic);

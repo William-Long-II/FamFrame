@@ -21,6 +21,7 @@ import (
 	"famframe/internal/location"
 	"famframe/internal/meals"
 	"famframe/internal/members"
+	"famframe/internal/notes"
 	"famframe/internal/photos"
 	"famframe/internal/sse"
 	"famframe/internal/version"
@@ -66,6 +67,7 @@ func main() {
 		Meals:    meals.NewService(pool, broker),
 		Lists:    lists.NewService(pool, broker),
 		Location: location.NewService(pool, broker),
+		Notes:    notes.NewService(pool, broker),
 		Photos:   photos.NewService(pool, cfg.PhotosDir, broker),
 		Weather:  weather.NewClient(),
 		Updates:  version.NewChecker(),
