@@ -18,8 +18,14 @@ import (
 func (s *Server) handleHomeRedirect(w http.ResponseWriter, r *http.Request) {
 	p := auth.FromContext(r.Context())
 	target := "/today"
-	if h, err := s.Auth.GetHousehold(r.Context(), p.HouseholdID); err == nil && h.DefaultView == "calendar" {
-		target = "/calendar"
+	if h, err := s.Auth.GetHousehold(r.Context(), p.HouseholdID); err == nil {
+		if !h.OnboardingCompleted && p.CanAdmin() && !p.IsKiosk {
+			http.Redirect(w, r, "/onboarding?step=1", http.StatusSeeOther)
+			return
+		}
+		if h.DefaultView == "calendar" {
+			target = "/calendar"
+		}
 	}
 	http.Redirect(w, r, target, http.StatusSeeOther)
 }

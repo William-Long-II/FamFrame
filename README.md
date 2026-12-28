@@ -149,14 +149,13 @@ sudo systemctl reload caddy
 
 *(Caddy automatically provisions and renews TLS certificates and supports SSE streams out of the box. If using Nginx, ensure `proxy_buffering off;` and `proxy_http_version 1.1;` are set on `/events` for live SSE sync.)*
 
-### 5. First-Run Setup
-1. Open `https://famframe.yourdomain.com` in your browser.
-2. Complete the 30-second **First-Run Setup** to create your household, parent admin account, and optional Parent PIN.
-3. Open **Settings** to:
-   - Add your **Family Members** (names, colors, avatar emojis).
-   - Set your **Weather City**, screensaver idle timer, and night sleep hours.
-   - Connect Google, Outlook, or `.ics` calendars.
-   - Click **Generate Pairing QR & Code** to link your wall-mounted display.
+### 5. First-Run Guided Setup Wizard
+1. Open `https://famframe.yourdomain.com` in your browser and create your household + parent admin account.
+2. FamFrame automatically launches the **4-Step Guided Setup Wizard**:
+   - **Step 1 — Home & Look:** Set your weather city (5-day forecast), °F/°C, 12h/24h clock, Sun/Mon week start, and accent color.
+   - **Step 2 — Your Family:** Add your partner & kids (with optional 1-click starter chores & rewards so the board feels alive immediately).
+   - **Step 3 — Calendar Sync:** Connect Google, Outlook, or Apple calendars in 30 seconds (or skip for later).
+   - **Step 4 — Pair Wall Display:** Scan the ready-to-go QR code with your kitchen tablet and launch your Today Dashboard!
 
 ---
 

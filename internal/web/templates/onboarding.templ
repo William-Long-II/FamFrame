@@ -1,0 +1,414 @@
+package templates
+
+import (
+	"famframe/internal/auth"
+	"famframe/internal/calendar"
+	"famframe/internal/members"
+)
+
+type OnboardingData struct {
+	Shell          ShellProps
+	Step           int
+	Members        []members.Member
+	Connections    []calendar.Connection
+	KioskDevices   []auth.KioskDevice
+	KidCount       int
+	HasChores      bool
+	NewPairingCode *auth.PairingCode
+	PairingURL     string
+	BaseURL        string
+}
+
+templ OnboardingPage(data OnboardingData) {
+	@AppShell(data.Shell) {
+		<div class="max-w-3xl mx-auto space-y-5">
+			<!-- Wizard Header -->
+			<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+				<div>
+					<div class="text-xs font-bold uppercase tracking-wider text-brand">Guided First-Time Setup · Step { formatInt(data.Step) } of 4</div>
+					<h1 class="text-xl sm:text-2xl font-extrabold tracking-tight text-ink mt-0.5">
+						switch data.Step {
+						case 1:
+							Personalize your home &amp; weather
+						case 2:
+							Add your family members
+						case 3:
+							Connect your first calendar
+						default:
+							Pair your wall display &amp; launch
+						}
+					</h1>
+				</div>
+				<form method="POST" action="/onboarding/complete" class="shrink-0 self-start sm:self-center">
+					<button type="submit" class="px-3.5 py-2 rounded-2xl bg-surface border border-stone-200/80 hover:bg-cream-dark text-xs sm:text-sm font-semibold text-ink-muted hover:text-ink cursor-pointer transition card-soft whitespace-nowrap">
+						Skip setup →
+					</button>
+				</form>
+			</div>
+
+			<!-- 4-Step Progress Bar -->
+			<nav aria-label="Setup steps" class="bg-surface rounded-2xl border border-stone-200/75 p-1.5 card-soft grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+				for _, st := range []struct {
+					num   int
+					label string
+				}{
+					{1, "1. Home & Look"},
+					{2, "2. Your Family"},
+					{3, "3. Calendar"},
+					{4, "4. Wall Display"},
+				} {
+					<a
+						href={ templ.SafeURL("/onboarding?step=" + formatInt(st.num)) }
+						class={ "flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition",
+							templ.KV("bg-brand text-white shadow-xs", data.Step == st.num),
+							templ.KV("bg-sage/12 text-sage hover:bg-sage/20", data.Step > st.num),
+							templ.KV("text-ink-muted hover:text-ink hover:bg-cream", data.Step < st.num) }
+					>
+						if data.Step > st.num {
+							<span>✓</span>
+						}
+						<span>{ st.label }</span>
+					</a>
+				}
+			</nav>
+
+			<!-- ========================================================= -->
+			<!-- STEP 1: HOME, WEATHER & THEME                             -->
+			<!-- ========================================================= -->
+			if data.Step == 1 {
+				<form method="POST" action="/onboarding/step1" class="bg-surface rounded-3xl border border-stone-200/75 p-5 sm:p-6 card-soft space-y-5">
+					<p class="text-sm text-ink-muted">Set up your local forecast, clock style, and favorite accent color. You can change any of these later in Settings.</p>
+
+					<div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+						<div>
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Household Name</label>
+							<input name="name" required value={ data.Shell.Household.Name } class="w-full h-11 px-4 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+						</div>
+						<div>
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Weather City (free 5-day forecast, no API key)</label>
+							<input name="weather_city" value={ data.Shell.Household.WeatherCity } placeholder="e.g. Orlando, Austin, London, Sydney..." class="w-full h-11 px-4 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+						</div>
+						<div>
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Timezone</label>
+							<select name="timezone" class="w-full h-11 px-4 rounded-2xl border border-stone-200 bg-cream/60 text-sm">
+								if data.Shell.Household.Timezone != "" && !timezoneInGroups(data.Shell.Household.Timezone) {
+									<option value={ data.Shell.Household.Timezone } selected>{ data.Shell.Household.Timezone }</option>
+								}
+								for _, grp := range TimezoneGroups {
+									<optgroup label={ grp.Label }>
+										for _, tz := range grp.Zones {
+											<option value={ tz } selected?={ data.Shell.Household.Timezone == tz }>{ tz }</option>
+										}
+									</optgroup>
+								}
+							</select>
+						</div>
+						<div>
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Temperature Unit</label>
+							<select name="temp_unit" class="w-full h-11 px-4 rounded-2xl border border-stone-200 bg-cream/60 text-sm">
+								<option value="fahrenheit" selected?={ data.Shell.Household.TempUnit != "celsius" }>Fahrenheit (°F)</option>
+								<option value="celsius" selected?={ data.Shell.Household.TempUnit == "celsius" }>Celsius (°C)</option>
+							</select>
+						</div>
+						<div>
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Week Starts On</label>
+							<select name="week_start_day" class="w-full h-11 px-4 rounded-2xl border border-stone-200 bg-cream/60 text-sm">
+								<option value="0" selected?={ data.Shell.Household.WeekStartDay != 1 }>Sunday (Sun – Sat)</option>
+								<option value="1" selected?={ data.Shell.Household.WeekStartDay == 1 }>Monday (Mon – Sun)</option>
+							</select>
+						</div>
+						<div>
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Default Home Screen</label>
+							<select name="default_view" class="w-full h-11 px-4 rounded-2xl border border-stone-200 bg-cream/60 text-sm">
+								<option value="today" selected?={ data.Shell.Household.DefaultView != "calendar" }>Kitchen Today Dashboard (Recommended)</option>
+								<option value="calendar" selected?={ data.Shell.Household.DefaultView == "calendar" }>Family Calendar</option>
+							</select>
+						</div>
+					</div>
+
+					<div>
+						<label class="block text-xs font-semibold text-ink-muted mb-2">Household Accent Color</label>
+						<div class="flex flex-wrap gap-2.5">
+							for _, ac := range []struct{ key, label, hex string }{
+								{"terracotta", "Terracotta", "#D45F43"},
+								{"sage", "Sage", "#2F7D62"},
+								{"ocean", "Ocean", "#2563EB"},
+								{"plum", "Plum", "#7C3AED"},
+								{"amber", "Amber", "#C77B08"},
+							} {
+								<label class="inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl border border-stone-200 bg-cream/60 hover:bg-cream-dark cursor-pointer transition text-sm font-semibold text-ink has-[:checked]:border-brand has-[:checked]:ring-2 has-[:checked]:ring-brand/25">
+									<input type="radio" name="accent_color" value={ ac.key } checked?={ data.Shell.Household.AccentColor == ac.key } class="sr-only"/>
+									<span class="w-4 h-4 rounded-full shrink-0" style={ "background-color:" + ac.hex }></span>
+									<span>{ ac.label }</span>
+								</label>
+							}
+						</div>
+					</div>
+
+					<div>
+						<label class="inline-flex items-center gap-2.5 text-sm font-semibold text-ink cursor-pointer">
+							<input type="checkbox" name="clock_24h" value="1" checked?={ data.Shell.Household.Clock24h } class="w-5 h-5 rounded accent-brand"/>
+							Use 24-hour clock
+						</label>
+					</div>
+
+					<div class="flex items-center justify-end gap-2 pt-3 border-t border-stone-100">
+						<button type="submit" class="h-11 px-6 rounded-2xl bg-brand hover:bg-brand-dark text-white font-semibold text-sm cursor-pointer shadow-xs transition">
+							Save &amp; Continue →
+						</button>
+					</div>
+				</form>
+			}
+
+			<!-- ========================================================= -->
+			<!-- STEP 2: ADD YOUR FAMILY + OPTIONAL STARTER CHORES         -->
+			<!-- ========================================================= -->
+			if data.Step == 2 {
+				<div class="bg-surface rounded-3xl border border-stone-200/75 p-5 sm:p-6 card-soft space-y-5">
+					<div>
+						<p class="text-sm text-ink-muted">Add everyone in your house so each person gets their own color on the calendar and their own chore column.</p>
+					</div>
+
+					<!-- Current Family Roster -->
+					<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+						for _, m := range data.Members {
+							<div class="p-3.5 rounded-2xl bg-cream/70 border border-stone-200/60 flex items-center justify-between gap-2">
+								<div class="flex items-center gap-2.5 min-w-0">
+									<span class="w-10 h-10 rounded-xl flex items-center justify-center text-xl bg-white shadow-xs shrink-0" style={ "border: 2px solid " + m.Color }>{ m.AvatarEmoji }</span>
+									<div class="min-w-0">
+										<div class="font-bold text-sm text-ink truncate">{ m.Name }</div>
+										<div class="text-xs text-ink-muted capitalize">{ m.Role }</div>
+									</div>
+								</div>
+								if len(data.Members) > 1 {
+									<form method="POST" action={ templ.SafeURL("/onboarding/members/" + m.ID + "/delete") }>
+										<button type="submit" class="w-8 h-8 rounded-xl text-stone-400 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center cursor-pointer transition" title="Remove">
+											@NavIcon("trash", "w-4 h-4")
+										</button>
+									</form>
+								}
+							</div>
+						}
+					</div>
+
+					<!-- Quick-Add Member Form -->
+					<form method="POST" action="/onboarding/members" class="p-4 rounded-2xl bg-cream/55 border border-stone-200/60 flex flex-wrap gap-3 items-end">
+						<div class="flex-1 min-w-[160px]">
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Name</label>
+							<input name="name" required placeholder="Partner or Kid's name..." class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-surface text-sm"/>
+						</div>
+						<div class="w-28">
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Role</label>
+							<select name="role" class="w-full h-11 px-3 rounded-2xl border border-stone-200 bg-surface text-sm">
+								<option value="kid">Kid</option>
+								<option value="parent">Parent</option>
+							</select>
+						</div>
+						<div class="w-14 shrink-0">
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Emoji</label>
+							@EmojiPicker("avatar_emoji", "🦊", []string{"🦊", "🦖", "🦋", "🌻", "🌟", "🦁", "🐼", "🦄", "🐶", "🐱", "🚀", "⚽"})
+						</div>
+						<div class="w-16 shrink-0">
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Color</label>
+							<input name="color" type="color" value="#3B82F6" class="w-full h-11 rounded-2xl border border-stone-200 bg-surface p-1 cursor-pointer"/>
+						</div>
+						<button type="submit" class="h-11 px-5 rounded-2xl bg-sage hover:opacity-90 text-white font-semibold text-sm cursor-pointer whitespace-nowrap transition">+ Add</button>
+					</form>
+
+					<!-- Continue + Optional Starter Chores -->
+					<form method="POST" action="/onboarding/step2" class="space-y-4 pt-3 border-t border-stone-100">
+						if !data.HasChores {
+							<label class="flex items-start gap-3 p-3.5 rounded-2xl bg-sage/8 border border-sage/20 cursor-pointer">
+								<input type="checkbox" name="seed_starters" value="1" checked?={ data.KidCount > 0 } class="w-5 h-5 mt-0.5 rounded accent-sage shrink-0"/>
+								<div class="text-xs sm:text-sm">
+									<div class="font-bold text-ink">Pre-fill starter chores &amp; rewards (Make Bed, Brush Teeth, Tidy Room + 3 Rewards)</div>
+									<div class="text-ink-muted text-xs mt-0.5">Great way to make your chore board feel alive right away — you can edit or delete them anytime.</div>
+								</div>
+							</label>
+						}
+						<div class="flex items-center justify-between gap-2">
+							<a href="/onboarding?step=1" class="px-4 py-2.5 rounded-2xl bg-cream hover:bg-cream-dark text-ink-muted font-semibold text-sm transition">← Back</a>
+							<button type="submit" class="h-11 px-6 rounded-2xl bg-brand hover:bg-brand-dark text-white font-semibold text-sm cursor-pointer shadow-xs transition">
+								Continue →
+							</button>
+						</div>
+					</form>
+				</div>
+			}
+
+			<!-- ========================================================= -->
+			<!-- STEP 3: QUICK CONNECT CALENDAR (OPTIONAL)                 -->
+			<!-- ========================================================= -->
+			if data.Step == 3 {
+				<div class="bg-surface rounded-3xl border border-stone-200/75 p-5 sm:p-6 card-soft space-y-5" x-data="{ quickGuide: 'google' }">
+					if len(data.Connections) > 0 {
+						<div class="p-4 rounded-2xl bg-emerald-50 border border-emerald-200/80 space-y-2">
+							<div class="text-xs font-bold uppercase tracking-wider text-emerald-800">Connected Calendars ({ formatInt(len(data.Connections)) })</div>
+							<div class="flex flex-wrap gap-2">
+								for _, c := range data.Connections {
+									<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-surface border border-emerald-200 text-xs font-bold text-ink">
+										<span class="w-2.5 h-2.5 rounded-full" style={ "background-color:" + c.Color }></span>
+										<span>{ c.Name }</span>
+									</span>
+								}
+							</div>
+						</div>
+					}
+
+					<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+						<div>
+							<div class="flex items-center gap-2">
+								<span class="px-2 py-0.5 rounded-lg bg-sage/15 text-sage text-[10px] font-bold uppercase tracking-wider">30 Seconds · No API Keys</span>
+								<h2 class="font-bold text-base text-ink">Quick Connect via Secret iCal Link</h2>
+							</div>
+							<p class="text-xs text-ink-muted mt-0.5">Works with Google, Outlook, Apple iCloud, schools, and sports teams. Need two-way editing? You can set that up anytime under Settings → Calendars.</p>
+						</div>
+						<div class="inline-flex bg-cream/80 p-1 rounded-xl border border-stone-200/70 self-start shrink-0">
+							<button type="button" @click="quickGuide = 'google'" :class="quickGuide === 'google' ? 'bg-brand text-white shadow-xs' : 'text-ink-muted hover:text-ink'" class="px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer transition">Google</button>
+							<button type="button" @click="quickGuide = 'outlook'" :class="quickGuide === 'outlook' ? 'bg-brand text-white shadow-xs' : 'text-ink-muted hover:text-ink'" class="px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer transition">Outlook</button>
+							<button type="button" @click="quickGuide = 'apple'" :class="quickGuide === 'apple' ? 'bg-brand text-white shadow-xs' : 'text-ink-muted hover:text-ink'" class="px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer transition">Apple</button>
+						</div>
+					</div>
+
+					<div x-show="quickGuide === 'google'" class="text-xs text-ink-muted leading-relaxed bg-cream/60 rounded-2xl p-3.5 border border-stone-200/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+						<ol class="list-decimal list-inside space-y-1">
+							<li>Open <strong class="text-ink">Google Calendar Settings</strong> and click your calendar under <em>Settings for my calendars</em>.</li>
+							<li>Scroll to <strong class="text-ink">Integrate calendar</strong> and copy <strong class="text-ink">Secret address in iCal format</strong>.</li>
+							<li>Paste it below — syncs automatically every 5 minutes!</li>
+						</ol>
+						<a href="https://calendar.google.com/calendar/u/0/r/settings" target="_blank" rel="noopener" class="shrink-0 px-3.5 py-2 rounded-xl bg-surface border border-stone-200/80 hover:bg-cream-dark text-ink font-semibold text-xs whitespace-nowrap transition">Open Google ↗</a>
+					</div>
+
+					<div x-show="quickGuide === 'outlook'" x-cloak class="text-xs text-ink-muted leading-relaxed bg-cream/60 rounded-2xl p-3.5 border border-stone-200/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+						<ol class="list-decimal list-inside space-y-1">
+							<li>Open <strong class="text-ink">Outlook.com Calendar Settings → Shared calendars</strong>.</li>
+							<li>Under <strong class="text-ink">Publish a calendar</strong>, choose <em>Can view all details</em> and click <strong class="text-ink">Publish</strong>.</li>
+							<li>Copy the <strong class="text-ink">ICS</strong> link and paste it below!</li>
+						</ol>
+						<a href="https://outlook.live.com/calendar/0/options/calendar/SharedCalendars" target="_blank" rel="noopener" class="shrink-0 px-3.5 py-2 rounded-xl bg-surface border border-stone-200/80 hover:bg-cream-dark text-ink font-semibold text-xs whitespace-nowrap transition">Open Outlook ↗</a>
+					</div>
+
+					<div x-show="quickGuide === 'apple'" x-cloak class="text-xs text-ink-muted leading-relaxed bg-cream/60 rounded-2xl p-3.5 border border-stone-200/60">
+						<ol class="list-decimal list-inside space-y-1">
+							<li>On iPhone/iPad open <strong class="text-ink">Calendar → Calendars → (i)</strong> next to a calendar (or <strong class="text-ink">iCloud.com/calendar</strong>).</li>
+							<li>Turn on <strong class="text-ink">Public Calendar</strong>, tap <strong class="text-ink">Share Link</strong>, and paste the <code class="px-1 rounded bg-surface">webcal://</code> link below.</li>
+						</ol>
+					</div>
+
+					<form method="POST" action="/onboarding/ics" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+						<div class="lg:col-span-3">
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Calendar Name</label>
+							<input name="name" required placeholder="Family Google, School..." class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+						</div>
+						<div class="lg:col-span-4">
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Secret iCal / .ics URL</label>
+							<input name="ics_url" required placeholder="https://calendar.google.com/..." class="w-full h-11 px-3.5 rounded-2xl border border-stone-200 bg-cream/60 text-sm"/>
+						</div>
+						<div class="lg:col-span-2">
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Member</label>
+							<select name="member_id" class="w-full h-11 px-3 rounded-2xl border border-stone-200 bg-cream/60 text-sm">
+								<option value="">Family</option>
+								for _, m := range data.Members {
+									<option value={ m.ID }>{ m.Name }</option>
+								}
+							</select>
+						</div>
+						<div class="lg:col-span-1">
+							<label class="block text-xs font-semibold text-ink-muted mb-1.5">Color</label>
+							<input name="color" type="color" value="#6366F1" class="w-full h-11 rounded-2xl border border-stone-200 bg-cream/60 p-1 cursor-pointer"/>
+						</div>
+						<div class="sm:col-span-2 lg:col-span-2">
+							<button type="submit" class="w-full h-11 px-4 rounded-2xl bg-sage hover:opacity-90 text-white font-semibold text-sm cursor-pointer whitespace-nowrap transition">Connect</button>
+						</div>
+					</form>
+
+					<div class="flex items-center justify-between gap-2 pt-3 border-t border-stone-100">
+						<a href="/onboarding?step=2" class="px-4 py-2.5 rounded-2xl bg-cream hover:bg-cream-dark text-ink-muted font-semibold text-sm transition">← Back</a>
+						<a href="/onboarding?step=4" class="h-11 px-6 rounded-2xl bg-brand hover:bg-brand-dark text-white font-semibold text-sm inline-flex items-center shadow-xs transition">
+							if len(data.Connections) > 0 {
+								Continue →
+							} else {
+								Skip for now →
+							}
+						</a>
+					</div>
+				</div>
+			}
+
+			<!-- ========================================================= -->
+			<!-- STEP 4: PAIR WALL DISPLAY & LAUNCH                        -->
+			<!-- ========================================================= -->
+			if data.Step == 4 {
+				<div class="bg-surface rounded-3xl border border-stone-200/75 p-5 sm:p-6 card-soft space-y-5">
+					<!-- Readiness Summary Pills -->
+					<div class="flex flex-wrap gap-2">
+						<span class="px-3 py-1.5 rounded-xl bg-cream border border-stone-200/70 text-xs font-bold text-ink">👨‍👩‍👧‍👦 { formatInt(len(data.Members)) } Family Member(s)</span>
+						if data.Shell.Household.WeatherCity != "" {
+							<span class="px-3 py-1.5 rounded-xl bg-cream border border-stone-200/70 text-xs font-bold text-ink">🌤️ { data.Shell.Household.WeatherCity }</span>
+						}
+						if len(data.Connections) > 0 {
+							<span class="px-3 py-1.5 rounded-xl bg-cream border border-stone-200/70 text-xs font-bold text-ink">📅 { formatInt(len(data.Connections)) } Calendar(s) Syncing</span>
+						}
+						if len(data.KioskDevices) > 0 {
+							<span class="px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-800">🖥️ { formatInt(len(data.KioskDevices)) } Wall Display Paired</span>
+						}
+					</div>
+
+					if data.NewPairingCode != nil {
+						<div
+							x-data={ "{ copied: false, url: " + jsQuote(data.PairingURL) + " }" }
+							class="p-5 rounded-3xl bg-emerald-50 border border-emerald-200 flex flex-col md:flex-row items-center gap-6"
+						>
+							<div class="shrink-0 p-3 rounded-2xl shadow-sm border border-stone-200" style="background-color:#FFFFFF">
+								<img src={ "/settings/kiosk/qr/" + data.NewPairingCode.Code } alt="Scan QR code to pair wall display" class="w-44 h-44 rounded-lg block"/>
+							</div>
+							<div class="flex-1 min-w-0 space-y-3 text-center md:text-left">
+								<div>
+									<div class="text-xs font-bold uppercase tracking-wider text-emerald-700">Ready to Pair · Valid 15 min</div>
+									<div class="text-base font-bold text-emerald-900 mt-0.5">
+										Scan this QR code with your kitchen tablet or wall touchscreen to pair <span>{ data.NewPairingCode.DeviceName }</span>!
+									</div>
+								</div>
+								<div class="flex flex-col sm:flex-row items-center gap-3 pt-1">
+									<div class="px-4 py-2.5 rounded-2xl bg-surface border border-emerald-200/80 text-center">
+										<div class="text-[10px] font-bold uppercase tracking-wider text-ink-muted">6-Digit Code</div>
+										<div class="text-2xl font-bold tracking-[0.25em] text-emerald-800 tabular-nums mt-0.5">{ data.NewPairingCode.Code }</div>
+									</div>
+									<div class="flex-1 min-w-0 text-xs text-emerald-900 space-y-1.5">
+										<div>
+											Or visit <code class="px-2 py-0.5 rounded-lg bg-surface border border-emerald-200/80 font-semibold text-ink">{ data.BaseURL }/pair</code>
+										</div>
+										<button
+											type="button"
+											@click="navigator.clipboard?.writeText(url); copied = true; setTimeout(() => copied = false, 2500)"
+											class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sage text-white font-semibold text-xs cursor-pointer hover:opacity-90 transition"
+										>
+											<span x-text="copied ? 'Copied Direct Link ✓' : 'Copy Pairing Link'">Copy Pairing Link</span>
+										</button>
+									</div>
+								</div>
+							</div>
+						</div>
+					} else {
+						<form method="POST" action="/onboarding/pair-code" class="p-4 rounded-2xl bg-cream/65 border border-stone-200/70 flex flex-wrap items-end gap-3">
+							<div class="flex-1 min-w-[200px]">
+								<label class="block text-xs font-semibold text-ink-muted mb-1.5">Pair Another Wall Display (Optional)</label>
+								<input name="device_name" value="Kitchen Wall Frame" class="w-full h-11 px-4 rounded-2xl border border-stone-200 bg-surface text-sm"/>
+							</div>
+							<button type="submit" class="h-11 px-5 rounded-2xl bg-sage hover:opacity-90 text-white font-semibold text-sm cursor-pointer whitespace-nowrap transition">Generate Pairing QR</button>
+						</form>
+					}
+
+					<div class="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-3 border-t border-stone-100">
+						<a href="/onboarding?step=3" class="px-4 py-2.5 rounded-2xl bg-cream hover:bg-cream-dark text-ink-muted font-semibold text-sm text-center transition">← Back</a>
+						<form method="POST" action="/onboarding/complete" class="shrink-0">
+							<button type="submit" class="w-full sm:w-auto h-12 px-8 rounded-2xl bg-brand hover:bg-brand-dark text-white font-bold text-sm sm:text-base cursor-pointer shadow-sm whitespace-nowrap transition">
+								Launch My Kitchen Dashboard →
+							</button>
+						</form>
+					</div>
+				</div>
+			}
+		</div>
+	}
+}

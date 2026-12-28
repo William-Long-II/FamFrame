@@ -126,6 +126,45 @@ func matchesDate(c Chore, dateStr string, dow int16) bool {
 	}
 }
 
+func (s *Service) CountActive(ctx context.Context, householdID string) int {
+	var n int
+	_ = s.db.QueryRow(ctx, `SELECT COUNT(*) FROM chores WHERE household_id = $1 AND active = true`, householdID).Scan(&n)
+	return n
+}
+
+// SeedStarters creates a friendly set of daily chores for each kid and sample household rewards
+// during first-time onboarding if the household doesn't have any chores yet.
+func (s *Service) SeedStarters(ctx context.Context, householdID string, memberIDs []string) (int, error) {
+	if len(memberIDs) == 0 || s.CountActive(ctx, householdID) > 0 {
+		return 0, nil
+	}
+	starters := []struct {
+		title, icon, tod string
+		stars            int
+	}{
+		{"Make Your Bed", "🛏️", "morning", 1},
+		{"Brush Teeth", "🪥", "morning", 1},
+		{"Tidy Up Room", "🧹", "evening", 2},
+	}
+	created := 0
+	for _, mid := range memberIDs {
+		for _, st := range starters {
+			if err := s.Create(ctx, householdID, mid, st.title, st.icon, st.tod, "daily", st.stars, nil, nil); err == nil {
+				created++
+			}
+		}
+	}
+
+	var rewardCnt int
+	_ = s.db.QueryRow(ctx, `SELECT COUNT(*) FROM rewards WHERE household_id = $1 AND active = true`, householdID).Scan(&rewardCnt)
+	if rewardCnt == 0 {
+		_ = s.CreateReward(ctx, householdID, "Pick Friday Night Movie", "Choose the movie for family movie night", "🎬", 10, 1, "weekly", "household")
+		_ = s.CreateReward(ctx, householdID, "30 Min Extra Screen Time", "Bonus tablet, gaming, or TV time", "🎮", 8, 1, "daily", "member")
+		_ = s.CreateReward(ctx, householdID, "Ice Cream Outing", "Trip to your favorite ice cream shop", "🍦", 25, 0, "unlimited", "household")
+	}
+	return created, nil
+}
+
 func (s *Service) Create(ctx context.Context, householdID, memberID, title, icon, timeOfDay, recurrence string, stars int, days []int16, dueDate *time.Time) error {
 	title = strings.TrimSpace(title)
 	if title == "" || memberID == "" {

@@ -65,7 +65,7 @@ func (s *Server) handleSetupSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Auth.SetSessionCookie(w, token)
-	redirectWithFlash(w, r, "/calendar", "Welcome to FamFrame! Add your family members and calendars in Settings.", "")
+	http.Redirect(w, r, "/onboarding?step=1", http.StatusSeeOther)
 }
 
 func (s *Server) handleLoginForm(w http.ResponseWriter, r *http.Request) {

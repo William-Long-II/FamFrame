@@ -90,6 +90,7 @@ type Household struct {
 	ScreensaverFit         string // "blur_fit", "cover", "contain"
 	ScreensaverOrder       string // "random", "newest", "oldest"
 	WeekStartDay           int    // 0 = Sunday, 1 = Monday
+	OnboardingCompleted    bool
 }
 
 type KioskDevice struct {
@@ -193,8 +194,8 @@ func (s *Service) SetupHousehold(ctx context.Context, householdName, timezone, p
 
 	var householdID string
 	err = tx.QueryRow(ctx, `
-		INSERT INTO households (name, timezone, parent_pin_hash)
-		VALUES ($1, $2, $3)
+		INSERT INTO households (name, timezone, parent_pin_hash, onboarding_completed)
+		VALUES ($1, $2, $3, false)
 		RETURNING id
 	`, householdName, timezone, pinHash).Scan(&householdID)
 	if err != nil {
@@ -445,12 +446,12 @@ func (s *Service) GetHousehold(ctx context.Context, householdID string) (*Househ
 	err := s.db.QueryRow(ctx, `
 		SELECT id, name, timezone, weather_city, weather_lat, weather_lon, temp_unit,
 		       screensaver_minutes, screensaver_interval_sec, sleep_enabled, sleep_start, sleep_end, parent_pin_hash,
-		       accent_color, clock_24h, reward_unit, reward_icon, default_view, screensaver_fit, screensaver_order, week_start_day
+		       accent_color, clock_24h, reward_unit, reward_icon, default_view, screensaver_fit, screensaver_order, week_start_day, onboarding_completed
 		FROM households WHERE id = $1
 	`, householdID).Scan(
 		&h.ID, &h.Name, &h.Timezone, &h.WeatherCity, &h.WeatherLat, &h.WeatherLon, &h.TempUnit,
 		&h.ScreensaverMinutes, &h.ScreensaverIntervalSec, &h.SleepEnabled, &h.SleepStart, &h.SleepEnd, &pinHash,
-		&h.AccentColor, &h.Clock24h, &h.RewardUnit, &h.RewardIcon, &h.DefaultView, &h.ScreensaverFit, &h.ScreensaverOrder, &h.WeekStartDay,
+		&h.AccentColor, &h.Clock24h, &h.RewardUnit, &h.RewardIcon, &h.DefaultView, &h.ScreensaverFit, &h.ScreensaverOrder, &h.WeekStartDay, &h.OnboardingCompleted,
 	)
 	if err != nil {
 		return nil, err
@@ -475,6 +476,11 @@ func (s *Service) GetHousehold(ctx context.Context, householdID string) (*Househ
 		h.ScreensaverOrder = "random"
 	}
 	return &h, nil
+}
+
+func (s *Service) SetOnboardingCompleted(ctx context.Context, householdID string, completed bool) error {
+	_, err := s.db.Exec(ctx, `UPDATE households SET onboarding_completed = $1 WHERE id = $2`, completed, householdID)
+	return err
 }
 
 func (s *Service) UpdateHouseholdSettings(ctx context.Context, h Household) error {
