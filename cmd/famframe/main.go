@@ -57,6 +57,8 @@ func main() {
 	broker := sse.NewBroker()
 	calSvc := calendar.NewService(pool, cfg, broker)
 	calSvc.StartSyncWorker(ctx, 5*time.Minute)
+	photoSvc := photos.NewService(pool, cfg.PhotosDir, broker)
+	go photoSvc.BackfillContentHashes(ctx)
 
 	srv := &handlers.Server{
 		Cfg:      cfg,
@@ -68,7 +70,7 @@ func main() {
 		Lists:    lists.NewService(pool, broker),
 		Location: location.NewService(pool, broker),
 		Notes:    notes.NewService(pool, broker),
-		Photos:   photos.NewService(pool, cfg.PhotosDir, broker),
+		Photos:   photoSvc,
 		Weather:  weather.NewClient(),
 		Updates:  version.NewChecker(),
 		Broker:   broker,

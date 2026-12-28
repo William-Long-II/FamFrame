@@ -3,6 +3,8 @@ package photos
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"image"
@@ -31,6 +33,8 @@ type Album struct {
 	PhotoCount    int
 }
 
+var ErrDuplicatePhoto = errors.New("photo already exists in your family frame")
+
 type Photo struct {
 	ID            string
 	HouseholdID   string
@@ -40,6 +44,7 @@ type Photo struct {
 	Caption       string
 	Width         int
 	Height        int
+	ContentHash   string
 	CreatedAt     time.Time
 }
 
@@ -142,7 +147,7 @@ func (s *Service) ListScreensaverPhotos(ctx context.Context, householdID, order 
 		orderSQL = "ORDER BY p.created_at ASC"
 	}
 	rows, err := s.db.Query(ctx, `
-		SELECT p.id, p.household_id, p.album_id, p.filename, p.thumb_filename, p.caption, p.width, p.height, p.created_at
+		SELECT p.id, p.household_id, p.album_id, p.filename, p.thumb_filename, p.caption, p.width, p.height, p.content_hash, p.created_at
 		FROM photos p
 		LEFT JOIN photo_albums a ON a.id = p.album_id
 		WHERE p.household_id = $1 AND (a.id IS NULL OR a.in_screensaver = true)
@@ -155,12 +160,67 @@ func (s *Service) ListScreensaverPhotos(ctx context.Context, householdID, order 
 	var list []Photo
 	for rows.Next() {
 		var p Photo
-		if err := rows.Scan(&p.ID, &p.HouseholdID, &p.AlbumID, &p.Filename, &p.ThumbFilename, &p.Caption, &p.Width, &p.Height, &p.CreatedAt); err != nil {
+		if err := rows.Scan(&p.ID, &p.HouseholdID, &p.AlbumID, &p.Filename, &p.ThumbFilename, &p.Caption, &p.Width, &p.Height, &p.ContentHash, &p.CreatedAt); err != nil {
 			return nil, err
 		}
 		list = append(list, p)
 	}
-	return list, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return DeduplicatePhotos(list), nil
+}
+
+// DeduplicatePhotos removes exact content-hash duplicates while preserving original slice order.
+func DeduplicatePhotos(in []Photo) []Photo {
+	if len(in) <= 1 {
+		return in
+	}
+	seen := make(map[string]struct{}, len(in))
+	out := make([]Photo, 0, len(in))
+	for _, p := range in {
+		if p.ContentHash != "" {
+			if _, ok := seen[p.ContentHash]; ok {
+				continue
+			}
+			seen[p.ContentHash] = struct{}{}
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// BackfillContentHashes computes SHA-256 hashes for any existing photos created before migration 010.
+func (s *Service) BackfillContentHashes(ctx context.Context) {
+	rows, err := s.db.Query(ctx, `SELECT id, household_id, filename FROM photos WHERE content_hash = ''`)
+	if err != nil {
+		return
+	}
+	type item struct {
+		id, hid, filename string
+	}
+	var pending []item
+	for rows.Next() {
+		var it item
+		if err := rows.Scan(&it.id, &it.hid, &it.filename); err == nil {
+			pending = append(pending, it)
+		}
+	}
+	rows.Close()
+
+	for _, it := range pending {
+		if ctx.Err() != nil {
+			return
+		}
+		fullPath := filepath.Join(s.photosDir, it.hid, filepath.Base(it.filename))
+		data, err := os.ReadFile(fullPath)
+		if err != nil {
+			continue
+		}
+		sum := sha256.Sum256(data)
+		hash := hex.EncodeToString(sum[:])
+		_, _ = s.db.Exec(ctx, `UPDATE photos SET content_hash = $1 WHERE id = $2 AND content_hash = ''`, hash, it.id)
+	}
 }
 
 // Upload decodes an image, applies EXIF orientation automatically, resizes for crisp wall-frame playback (<=1920px) + thumbnail (<=600px), and stores both.
@@ -181,6 +241,20 @@ func (s *Service) Upload(ctx context.Context, householdID string, albumID *strin
 	displayImg := resizeFit(src, 1920, 1920)
 	thumbImg := resizeFit(src, 600, 600)
 
+	var displayBuf bytes.Buffer
+	if err := jpeg.Encode(&displayBuf, displayImg, &jpeg.Options{Quality: 86}); err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(displayBuf.Bytes())
+	contentHash := hex.EncodeToString(sum[:])
+
+	var existingID string
+	if err := s.db.QueryRow(ctx, `
+		SELECT id FROM photos WHERE household_id = $1 AND content_hash = $2 LIMIT 1
+	`, householdID, contentHash).Scan(&existingID); err == nil && existingID != "" {
+		return nil, ErrDuplicatePhoto
+	}
+
 	dir := filepath.Join(s.photosDir, householdID)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
@@ -190,7 +264,7 @@ func (s *Service) Upload(ctx context.Context, householdID string, albumID *strin
 	filename := id + ".jpg"
 	thumbName := id + "_thumb.jpg"
 
-	if err := saveJPEG(filepath.Join(dir, filename), displayImg, 86); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, filename), displayBuf.Bytes(), 0o644); err != nil {
 		return nil, err
 	}
 	if err := saveJPEG(filepath.Join(dir, thumbName), thumbImg, 80); err != nil {
@@ -201,11 +275,11 @@ func (s *Service) Upload(ctx context.Context, householdID string, albumID *strin
 	bounds := displayImg.Bounds()
 	var p Photo
 	err = s.db.QueryRow(ctx, `
-		INSERT INTO photos (household_id, album_id, filename, thumb_filename, caption, width, height)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
-		RETURNING id, household_id, album_id, filename, thumb_filename, caption, width, height, created_at
-	`, householdID, albumID, filename, thumbName, strings.TrimSpace(caption), bounds.Dx(), bounds.Dy()).Scan(
-		&p.ID, &p.HouseholdID, &p.AlbumID, &p.Filename, &p.ThumbFilename, &p.Caption, &p.Width, &p.Height, &p.CreatedAt,
+		INSERT INTO photos (household_id, album_id, filename, thumb_filename, caption, width, height, content_hash)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		RETURNING id, household_id, album_id, filename, thumb_filename, caption, width, height, content_hash, created_at
+	`, householdID, albumID, filename, thumbName, strings.TrimSpace(caption), bounds.Dx(), bounds.Dy(), contentHash).Scan(
+		&p.ID, &p.HouseholdID, &p.AlbumID, &p.Filename, &p.ThumbFilename, &p.Caption, &p.Width, &p.Height, &p.ContentHash, &p.CreatedAt,
 	)
 	if err != nil {
 		_ = os.Remove(filepath.Join(dir, filename))
@@ -246,7 +320,14 @@ func (s *Service) Rotate90(ctx context.Context, householdID, photoID string) err
 	newFile := newID + ".jpg"
 	newThumb := newID + "_thumb.jpg"
 
-	if err := saveJPEG(filepath.Join(dir, newFile), rotated, 88); err != nil {
+	var rotBuf bytes.Buffer
+	if err := jpeg.Encode(&rotBuf, rotated, &jpeg.Options{Quality: 88}); err != nil {
+		return err
+	}
+	rotSum := sha256.Sum256(rotBuf.Bytes())
+	rotHash := hex.EncodeToString(rotSum[:])
+
+	if err := os.WriteFile(filepath.Join(dir, newFile), rotBuf.Bytes(), 0o644); err != nil {
 		return err
 	}
 	if err := saveJPEG(filepath.Join(dir, newThumb), thumb, 82); err != nil {
@@ -256,9 +337,9 @@ func (s *Service) Rotate90(ctx context.Context, householdID, photoID string) err
 
 	b := rotated.Bounds()
 	_, err = s.db.Exec(ctx, `
-		UPDATE photos SET filename = $1, thumb_filename = $2, width = $3, height = $4
-		WHERE id = $5 AND household_id = $6
-	`, newFile, newThumb, b.Dx(), b.Dy(), photoID, householdID)
+		UPDATE photos SET filename = $1, thumb_filename = $2, width = $3, height = $4, content_hash = $5
+		WHERE id = $6 AND household_id = $7
+	`, newFile, newThumb, b.Dx(), b.Dy(), rotHash, photoID, householdID)
 	if err != nil {
 		_ = os.Remove(filepath.Join(dir, newFile))
 		_ = os.Remove(filepath.Join(dir, newThumb))

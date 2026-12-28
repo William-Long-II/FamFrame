@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -12,6 +13,7 @@ import (
 	"famframe/internal/auth"
 	"famframe/internal/calendar"
 	"famframe/internal/crypto"
+	"famframe/internal/photos"
 	"famframe/internal/version"
 	"famframe/internal/web/templates"
 
@@ -72,6 +74,7 @@ func (s *Server) handlePhotoUpload(w http.ResponseWriter, r *http.Request) {
 
 	files := r.MultipartForm.File["photos"]
 	uploaded := 0
+	duplicates := 0
 	for _, fh := range files {
 		f, err := fh.Open()
 		if err != nil {
@@ -81,10 +84,20 @@ func (s *Server) handlePhotoUpload(w http.ResponseWriter, r *http.Request) {
 		f.Close()
 		if err == nil {
 			uploaded++
+		} else if errors.Is(err, photos.ErrDuplicatePhoto) {
+			duplicates++
 		}
+	}
+	if uploaded == 0 && duplicates > 0 {
+		redirectWithFlash(w, r, "/photos", fmt.Sprintf("Skipped %d duplicate photo(s) already in your family frame.", duplicates), "")
+		return
 	}
 	if uploaded == 0 {
 		redirectWithFlash(w, r, "/photos", "", "No valid photos were uploaded (use JPEG, PNG, WebP, or GIF).")
+		return
+	}
+	if duplicates > 0 {
+		redirectWithFlash(w, r, "/photos", fmt.Sprintf("Uploaded %d photo(s) (%d duplicate(s) skipped).", uploaded, duplicates), "")
 		return
 	}
 	redirectWithFlash(w, r, "/photos", fmt.Sprintf("Uploaded %d photo(s) to your family frame!", uploaded), "")

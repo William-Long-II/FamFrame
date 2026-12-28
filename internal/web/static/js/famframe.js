@@ -13,6 +13,7 @@
       screensaverMinutes: Number(cfg.screensaverMinutes || 0),
       screensaverIntervalSec: Math.max(5, Number(cfg.screensaverIntervalSec || 15)),
       screensaverFit: cfg.screensaverFit || 'blur_fit',
+      screensaverOrder: cfg.screensaverOrder || 'random',
       sleepEnabled: Boolean(cfg.sleepEnabled),
       sleepStart: cfg.sleepStart || '21:30',
       sleepEnd: cfg.sleepEnd || '06:30',
@@ -45,6 +46,10 @@
       _slideTimer: null,
       _es: null,
       _touchStartX: 0,
+      _openingScreensaver: false,
+      _photoHistory: [],
+      _historyPos: -1,
+      _preloadedUrls: {},
 
       init() {
         this.updateClock();
@@ -256,12 +261,121 @@
 
       resetIdleTimer() {
         if (this._idleTimer) clearTimeout(this._idleTimer);
-        if (this.screensaverMinutes <= 0) return;
+        this._idleTimer = null;
+        if (this.screensaverMinutes <= 0 || this.screensaverOpen) return;
         this._idleTimer = setTimeout(() => {
-          if (!this.nightDimOpen) {
+          if (!this.nightDimOpen && !this.screensaverOpen) {
             this.openScreensaver();
           }
         }, this.screensaverMinutes * 60 * 1000);
+      },
+
+      _cryptoRandInt(max) {
+        if (max <= 1) return 0;
+        if (window.crypto && window.crypto.getRandomValues) {
+          const limit = Math.floor(0x100000000 / max) * max;
+          const buf = new Uint32Array(1);
+          let r = 0;
+          do {
+            window.crypto.getRandomValues(buf);
+            r = buf[0];
+          } while (r >= limit);
+          return r % max;
+        }
+        return Math.floor(Math.random() * max);
+      },
+
+      _shuffleArray(arr) {
+        const out = arr.slice();
+        for (let i = out.length - 1; i > 0; i--) {
+          const j = this._cryptoRandInt(i + 1);
+          const tmp = out[i];
+          out[i] = out[j];
+          out[j] = tmp;
+        }
+        return out;
+      },
+
+      _getRecentPhotoUrls() {
+        try {
+          const raw = localStorage.getItem('famframe-recent-photos');
+          if (!raw) return [];
+          const parsed = JSON.parse(raw);
+          return Array.isArray(parsed) ? parsed : [];
+        } catch {
+          return [];
+        }
+      },
+
+      _recordShownPhoto(photo) {
+        if (!photo || !photo.url) return;
+        try {
+          const cap = Math.max(10, Math.min(Math.floor((this.photos.length || 20) * 0.75), 60));
+          const recent = this._getRecentPhotoUrls().filter((u) => u !== photo.url);
+          recent.push(photo.url);
+          if (recent.length > cap) {
+            recent.splice(0, recent.length - cap);
+          }
+          localStorage.setItem('famframe-recent-photos', JSON.stringify(recent));
+        } catch {
+          // Ignore storage quota / private mode errors
+        }
+      },
+
+      // Builds an unbiased CSPRNG Fisher-Yates shuffle that avoids recently seen photos
+      // across both cycle wrap-arounds and screensaver restarts.
+      _buildSmartShuffle(list, lastShownUrl) {
+        const n = list.length;
+        if (n <= 1) return list.slice();
+
+        const urlSet = new Set(list.map((p) => p.url));
+        const recent = this._getRecentPhotoUrls().filter((u) => urlSet.has(u));
+        const cooldownCount = Math.min(recent.length, Math.max(1, Math.floor(n / 2)));
+        const cooledUrls = recent.slice(recent.length - cooldownCount);
+        const cooledSet = new Set(cooledUrls);
+
+        const fresh = [];
+        const byUrl = new Map();
+        for (const p of list) {
+          byUrl.set(p.url, p);
+          if (!cooledSet.has(p.url)) {
+            fresh.push(p);
+          }
+        }
+
+        // Shuffle unseen/older photos first, then place recently seen photos at the back
+        // (oldest-seen first with gentle chunk shuffling so the tail still feels fresh).
+        const deck = this._shuffleArray(fresh);
+        if (cooledUrls.length > 0) {
+          const cooledPhotos = cooledUrls.map((u) => byUrl.get(u)).filter(Boolean);
+          const mid = Math.floor(cooledPhotos.length / 2);
+          const olderCooled = this._shuffleArray(cooledPhotos.slice(0, mid));
+          const newestCooled = this._shuffleArray(cooledPhotos.slice(mid));
+          deck.push(...olderCooled, ...newestCooled);
+        }
+
+        // Strict guarantee: never repeat the immediately previous photo back-to-back.
+        const avoidUrl = lastShownUrl || (recent.length > 0 ? recent[recent.length - 1] : '');
+        if (avoidUrl && deck.length > 1 && deck[0].url === avoidUrl) {
+          const swapMax = Math.max(2, Math.min(deck.length, Math.ceil(deck.length / 2) + 1));
+          const swapIdx = 1 + this._cryptoRandInt(swapMax - 1);
+          const tmp = deck[0];
+          deck[0] = deck[swapIdx];
+          deck[swapIdx] = tmp;
+        }
+        return deck;
+      },
+
+      _preloadUpcoming() {
+        if (!this.photos || this.photos.length <= 1) return;
+        for (let offset = 1; offset <= 2; offset++) {
+          const next = this.photos[(this.photoIdx + offset) % this.photos.length];
+          if (next && next.url && !this._preloadedUrls[next.url]) {
+            this._preloadedUrls[next.url] = true;
+            const img = new Image();
+            img.src = next.url;
+          }
+        }
       },
 
       _startSlideTimer() {
@@ -271,16 +385,64 @@
         }
         if (this.screensaverPaused || !this.photos || this.photos.length <= 1) return;
         this._slideTimer = setInterval(() => {
-          this.photoIdx = (this.photoIdx + 1) % this.photos.length;
+          this._advancePhoto();
         }, this.screensaverIntervalSec * 1000);
       },
 
+      _advancePhoto() {
+        if (!this.photos || this.photos.length <= 1) return;
+
+        // If user previously stepped backward via Prev, walk forward through history first.
+        if (this._historyPos >= 0 && this._historyPos < this._photoHistory.length - 1) {
+          this._historyPos++;
+          const targetUrl = this._photoHistory[this._historyPos];
+          const foundIdx = this.photos.findIndex((p) => p.url === targetUrl);
+          if (foundIdx >= 0) {
+            this.photoIdx = foundIdx;
+            this._preloadUpcoming();
+            return;
+          }
+        }
+
+        const prevPhoto = this.currentPhoto();
+        const nextIdx = this.photoIdx + 1;
+        if (nextIdx >= this.photos.length) {
+          if (this.screensaverOrder === 'random') {
+            this.photos = this._buildSmartShuffle(this.photos, prevPhoto ? prevPhoto.url : '');
+          }
+          this.photoIdx = 0;
+        } else {
+          this.photoIdx = nextIdx;
+        }
+
+        const cur = this.currentPhoto();
+        if (cur) {
+          this._recordShownPhoto(cur);
+          this._photoHistory.push(cur.url);
+          if (this._photoHistory.length > 100) {
+            this._photoHistory.shift();
+          }
+          this._historyPos = this._photoHistory.length - 1;
+        }
+        this._preloadUpcoming();
+      },
+
       async openScreensaver() {
+        if (this._openingScreensaver || this.screensaverOpen) return;
+        this._openingScreensaver = true;
+        if (this._idleTimer) {
+          clearTimeout(this._idleTimer);
+          this._idleTimer = null;
+        }
         try {
-          const resp = await fetch('/api/screensaver');
+          const resp = await fetch('/api/screensaver', { cache: 'no-store' });
           if (resp.ok) {
             const data = await resp.json();
-            this.photos = data.photos || [];
+            const rawPhotos = data.photos || [];
+            this.screensaverOrder = data.order || 'random';
+            this.photos = this.screensaverOrder === 'random'
+              ? this._buildSmartShuffle(rawPhotos, '')
+              : rawPhotos;
             this.nextEvent = data.nextEvent || null;
             this.weather = data.weather || null;
             if (data.intervalSec && Number(data.intervalSec) >= 5) {
@@ -292,21 +454,43 @@
           }
         } catch {
           // fallback
+        } finally {
+          this._openingScreensaver = false;
         }
         this.photoIdx = 0;
+        this._photoHistory = [];
+        this._historyPos = -1;
+        this._preloadedUrls = {};
+        const first = this.currentPhoto();
+        if (first) {
+          this._recordShownPhoto(first);
+          this._photoHistory.push(first.url);
+          this._historyPos = 0;
+        }
         this.screensaverPaused = false;
         this.screensaverOpen = true;
+        this._preloadUpcoming();
         this._startSlideTimer();
       },
 
       nextPhoto() {
         if (!this.photos || this.photos.length <= 1) return;
-        this.photoIdx = (this.photoIdx + 1) % this.photos.length;
+        this._advancePhoto();
         this._startSlideTimer();
       },
 
       prevPhoto() {
         if (!this.photos || this.photos.length <= 1) return;
+        if (this._historyPos > 0) {
+          this._historyPos--;
+          const targetUrl = this._photoHistory[this._historyPos];
+          const foundIdx = this.photos.findIndex((p) => p.url === targetUrl);
+          if (foundIdx >= 0) {
+            this.photoIdx = foundIdx;
+            this._startSlideTimer();
+            return;
+          }
+        }
         this.photoIdx = (this.photoIdx - 1 + this.photos.length) % this.photos.length;
         this._startSlideTimer();
       },
