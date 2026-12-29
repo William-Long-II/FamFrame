@@ -1,5 +1,5 @@
 # Stage 1: Generate templ Go code (runs natively on build host for fast multi-arch CI)
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS templ-builder
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS templ-builder
 WORKDIR /app
 RUN go install github.com/a-h/templ/cmd/templ@v0.3.1118
 COPY go.mod go.sum ./
@@ -17,7 +17,7 @@ COPY internal/web ./internal/web
 RUN npm run css:build
 
 # Stage 3: Cross-compile static Go binary + prepare minimal non-root filesystem
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS go-builder
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS go-builder
 ARG TARGETOS=linux
 ARG TARGETARCH
 ARG APP_VERSION=dev
