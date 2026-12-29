@@ -8,7 +8,7 @@ COPY . .
 RUN templ generate
 
 # Stage 2: Build Tailwind CSS (runs natively on build host)
-FROM --platform=$BUILDPLATFORM node:22-alpine AS css-builder
+FROM --platform=$BUILDPLATFORM node:26-alpine AS css-builder
 WORKDIR /app
 COPY package.json ./
 RUN npm install
